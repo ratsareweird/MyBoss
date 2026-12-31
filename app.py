@@ -159,12 +159,14 @@ def add_task():
 
     due_date_str = data.get("due_date") or date.today().isoformat()
     task_date = date.fromisoformat(due_date_str)
+    iso_year, iso_week, _ = task_date.isocalendar()
+    week_key = f"{iso_year}-W{iso_week:02d}"
 
     conn = get_db()
     with conn.cursor() as cur:
         cur.execute(
-            "INSERT INTO tasks (title, task_date, done) VALUES (%s, %s, FALSE)",
-            (title, task_date),
+            "INSERT INTO tasks (title, task_date, week_key, done) VALUES (%s, %s, %s, FALSE)",
+            (title, task_date, week_key),
         )
     conn.commit()
     conn.close()
