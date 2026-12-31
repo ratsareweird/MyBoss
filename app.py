@@ -54,6 +54,9 @@ def send_push_to_all(title: str, body: str):
                     vapid_claims={"sub": VAPID_EMAIL},
                 )
             except WebPushException as ex:
+                print("WebPush error:", ex)
+                if ex.response is not None:
+                    print("Status:", ex.response.status_code, "Body:", ex.response.text)
                 if ex.response and ex.response.status_code in (404, 410):
                     cur.execute("DELETE FROM push_subscriptions WHERE id = %s", (row["id"],))
 
