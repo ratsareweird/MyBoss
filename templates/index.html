@@ -11,73 +11,194 @@
     body {
       font-family: -apple-system, BlinkMacSystemFont, sans-serif;
       background: #111; color: #f5f5f5;
-      margin: 0; padding: 20px; max-width: 500px; margin-inline: auto;
+      margin: 0; padding: 16px; max-width: 520px; margin-inline: auto;
     }
+    .tabs {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      background: #1e1e1e; padding: 6px; border-radius: 12px; margin-bottom: 16px;
+    }
+    .tab {
+      padding: 10px 4px; border: none; border-radius: 8px;
+      background: transparent; color: #aaa; font-size: 0.9rem; font-weight: 600;
+      cursor: pointer;
+    }
+    .tab.active { background: #0a84ff; color: #fff; }
     .card { background: #1e1e1e; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
     .pct { font-size: 2rem; font-weight: 700; margin: 4px 0; }
     .bar { background: #333; border-radius: 8px; height: 10px; overflow: hidden; }
     .bar-fill { background: #34c759; height: 100%; transition: width 0.25s; }
     .task {
       display: flex; align-items: center; gap: 12px;
-      padding: 12px 8px; border-bottom: 1px solid #2c2c2c; font-size: 1.05rem;
+      padding: 12px 8px; border-bottom: 1px solid #2c2c2c; font-size: 1rem;
       cursor: pointer; border-radius: 8px;
     }
     .task:last-child { border-bottom: none; }
     .task.selected { background: #2c2c2c; }
-    .task input { width: 22px; height: 22px; accent-color: #34c759; }
+    .task input[type="checkbox"] { width: 22px; height: 22px; accent-color: #34c759; flex-shrink: 0; }
     .task span { flex: 1; }
+    .date-badge {
+      font-size: 0.78rem; color: #aaa; background: #2c2c2c;
+      padding: 3px 8px; border-radius: 6px; flex-shrink: 0;
+    }
     .done { text-decoration: line-through; color: #777; }
     form { display: flex; gap: 8px; margin-top: 12px; }
-    input[type="text"] {
-      flex: 1; padding: 12px; border-radius: 10px; border: none;
-      background: #2c2c2c; color: #fff; font-size: 1rem;
+    input[type="text"], input[type="date"] {
+      flex: 1; padding: 11px; border-radius: 10px; border: none;
+      background: #2c2c2c; color: #fff; font-size: 0.95rem;
     }
     button {
-      padding: 12px 16px; border-radius: 10px; border: none;
-      background: #0a84ff; color: #fff; font-weight: 600; font-size: 1rem;
+      padding: 11px 14px; border-radius: 10px; border: none;
+      background: #0a84ff; color: #fff; font-weight: 600; font-size: 0.95rem; cursor: pointer;
     }
     .delete-btn {
-      width: 100%;
-      margin-top: 10px;
-      background: #ff453a;
-      color: #fff;
-      font-weight: 600;
-      transition: opacity 0.2s, background 0.2s;
+      width: 100%; margin-top: 10px; background: #ff453a; color: #fff;
+      font-weight: 600; transition: opacity 0.2s, background 0.2s;
     }
     .delete-btn:disabled {
-      background: #3a3a3c;
-      color: #777;
-      opacity: 0.7;
-      cursor: not-allowed;
+      background: #3a3a3c; color: #777; opacity: 0.7; cursor: not-allowed;
     }
     .push-btn { width: 100%; background: #2c2c2c; margin-top: 8px; }
+    .hidden { display: none; }
+
+    /* Calendar styles */
+    .cal-header {
+      display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;
+    }
+    .cal-nav {
+      background: #2c2c2c; color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 0.9rem;
+    }
+    .cal-weekdays {
+      display: grid; grid-template-columns: repeat(7, 1fr); text-align: center;
+      font-size: 0.75rem; color: #888; margin-bottom: 6px;
+    }
+    .cal-grid {
+      display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px;
+    }
+    .cal-day {
+      background: #262626; border-radius: 8px; min-height: 48px; padding: 6px 4px;
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+      cursor: pointer; font-size: 0.85rem; position: relative; border: 1.5px solid transparent;
+    }
+    .cal-day.other-month { opacity: 0.35; }
+    .cal-day.today { border-color: #34c759; }
+    .cal-day.selected-day { background: #0a84ff; color: #fff; }
+    .dot-row { display: flex; gap: 2px; margin-top: 4px; flex-wrap: wrap; justify-content: center; }
+    .dot { width: 5px; height: 5px; border-radius: 50%; background: #0a84ff; }
+    .cal-day.selected-day .dot { background: #fff; }
+    .dot.done-dot { background: #34c759; }
+    .muted { color: #888; font-size: 0.9rem; padding: 8px 0; }
+    .group-title {
+      font-size: 0.85rem; color: #0a84ff; font-weight: 700;
+      margin: 14px 0 4px; text-transform: uppercase; letter-spacing: 0.03em;
+    }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div style="color:#aaa;font-size:0.9rem;">This Week</div>
-    <div class="pct" id="pct">0%</div>
-    <div id="counts" style="color:#aaa;font-size:0.9rem;margin-bottom:8px;">0 / 0 tasks</div>
-    <div class="bar"><div class="bar-fill" id="barFill" style="width:0%"></div></div>
+  <div class="tabs">
+    <button class="tab active" onclick="switchView('home', this)">Home</button>
+    <button class="tab" onclick="switchView('week', this)">Week</button>
+    <button class="tab" onclick="switchView('month', this)">Month</button>
+    <button class="tab" onclick="switchView('total', this)">Total</button>
   </div>
 
-  <div class="card">
-    <h3 style="margin:0 0 8px;">Today's Tasks</h3>
-    <div id="taskList"></div>
-    <form id="addForm">
-      <input type="text" id="newTask" placeholder="Add a task for today..." required />
-      <button type="submit">Add</button>
-    </form>
-    <button type="button" id="deleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
-      Delete Selected
-    </button>
+  <!-- HOME VIEW -->
+  <div id="view-home">
+    <div class="card">
+      <div style="color:#aaa;font-size:0.9rem;">This Week</div>
+      <div class="pct" id="pct">0%</div>
+      <div id="counts" style="color:#aaa;font-size:0.9rem;margin-bottom:8px;">0 / 0 tasks</div>
+      <div class="bar"><div class="bar-fill" id="barFill" style="width:0%"></div></div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Today's Tasks</h3>
+      <div id="taskList"></div>
+      <form id="addForm">
+        <input type="text" id="newTask" placeholder="Add a task for today..." required />
+        <button type="submit">Add</button>
+      </form>
+      <button type="button" id="deleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
+        Delete Selected
+      </button>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Upcoming This Week</h3>
+      <div id="upcomingList"><div class="muted">Loading...</div></div>
+    </div>
+
+    <button class="push-btn" onclick="enablePush()">Enable Push Notifications</button>
   </div>
 
-  <button class="push-btn" onclick="enablePush()">Enable Push Notifications</button>
+  <!-- WEEK / MONTH CALENDAR VIEW -->
+  <div id="view-calendar" class="hidden">
+    <div class="card">
+      <div class="cal-header">
+        <button class="cal-nav" onclick="shiftCalendar(-1)">‹</button>
+        <strong id="calTitle">Calendar</strong>
+        <button class="cal-nav" onclick="shiftCalendar(1)">›</button>
+      </div>
+      <div class="cal-weekdays">
+        <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+      </div>
+      <div class="cal-grid" id="calGrid"></div>
+    </div>
+
+    <div class="card" id="dayPanel">
+      <h3 style="margin:0 0 8px;" id="selectedDayTitle">Select a day</h3>
+      <div id="dayTaskList"></div>
+      <form id="dayAddForm">
+        <input type="text" id="dayNewTask" placeholder="Schedule a task for this day..." required />
+        <button type="submit">Add</button>
+      </form>
+      <button type="button" id="dayDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
+        Delete Selected
+      </button>
+    </div>
+  </div>
+
+  <!-- TOTAL VIEW -->
+  <div id="view-total" class="hidden">
+    <div class="card">
+      <h3 style="margin:0 0 8px;">Schedule Task</h3>
+      <form id="totalAddForm" style="flex-direction:column;">
+        <input type="date" id="totalDate" required />
+        <div style="display:flex;gap:8px;">
+          <input type="text" id="totalNewTask" placeholder="Task title..." required />
+          <button type="submit">Add</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 8px;">All Scheduled Tasks</h3>
+      <div id="totalTaskList"></div>
+      <button type="button" id="totalDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
+        Delete Selected
+      </button>
+    </div>
+  </div>
 
   <script>
     const VAPID_PUBLIC_KEY = "{{ vapid_public_key }}";
+    let currentView = "home";
     let selectedTaskId = null;
+    let calCursor = new Date();
+    let selectedDateStr = toISODate(new Date());
+    let cachedTasks = [];
+
+    function toISODate(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    function formatShortDate(iso) {
+      const [y, m, d] = iso.split("-").map(Number);
+      const dt = new Date(y, m - 1, d);
+      return dt.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+    }
 
     function urlBase64ToUint8Array(base64String) {
       const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -92,54 +213,64 @@
           alert("Add this app to your iPhone Home Screen first.");
           return;
         }
-
         const permission = await Notification.requestPermission();
         if (permission !== "granted") {
           alert("Notifications permission is: " + permission + ". Check iPhone Settings > Notifications > Tasks.");
           return;
         }
-
         const reg = await navigator.serviceWorker.register("/sw.js");
         await navigator.serviceWorker.ready;
-
-        // Remove any old subscription tied to a previous VAPID key
         const existingSub = await reg.pushManager.getSubscription();
-        if (existingSub) {
-          await existingSub.unsubscribe();
-        }
+        if (existingSub) await existingSub.unsubscribe();
 
         const sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
           applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
         });
-
         const res = await fetch("/api/subscribe", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(sub),
         });
-
-        if (!res.ok) {
-          throw new Error("Server returned " + res.status);
-        }
-
+        if (!res.ok) throw new Error("Server returned " + res.status);
         alert("Push notifications enabled!");
       } catch (err) {
         alert("Push error: " + err.message);
-        console.error(err);
+      }
+    }
+
+    function switchView(view, btn) {
+      currentView = view;
+      selectedTaskId = null;
+      document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+      btn.classList.add("active");
+
+      document.getElementById("view-home").classList.toggle("hidden", view !== "home");
+      document.getElementById("view-calendar").classList.toggle("hidden", view !== "week" && view !== "month");
+      document.getElementById("view-total").classList.toggle("hidden", view !== "total");
+
+      refreshActiveView();
+    }
+
+    function refreshActiveView() {
+      if (currentView === "home") {
+        loadHome();
+      } else if (currentView === "week" || currentView === "month") {
+        loadCalendar();
+      } else {
+        loadTotal();
       }
     }
 
     function selectTask(id) {
       selectedTaskId = selectedTaskId === id ? null : id;
-      updateSelectionUI();
-    }
-
-    function updateSelectionUI() {
       document.querySelectorAll(".task").forEach((el) => {
         el.classList.toggle("selected", Number(el.dataset.id) === selectedTaskId);
       });
-      document.getElementById("deleteBtn").disabled = selectedTaskId === null;
+      ["deleteBtn", "dayDeleteBtn", "totalDeleteBtn"].forEach((btnId) => {
+        const b = document.getElementById(btnId);
+        if (b) b.disabled = selectedTaskId === null;
+      });
     }
 
     async function deleteSelectedTask() {
@@ -150,34 +281,7 @@
         body: JSON.stringify({ id: selectedTaskId }),
       });
       selectedTaskId = null;
-      loadTasks();
-    }
-
-    async function loadTasks() {
-      const res = await fetch("/api/tasks");
-      const data = await res.json();
-      document.getElementById("pct").textContent = `${data.week_pct}%`;
-      document.getElementById("counts").textContent = `${data.week_completed} / ${data.week_total} tasks`;
-      document.getElementById("barFill").style.width = `${data.week_pct}%`;
-
-      const list = document.getElementById("taskList");
-      list.innerHTML = "";
-      data.today_tasks.forEach((t) => {
-        const row = document.createElement("div");
-        row.className = "task";
-        row.dataset.id = t.id;
-        row.innerHTML = `
-          <input type="checkbox" ${t.done ? "checked" : ""} onclick="event.stopPropagation()" onchange="toggleTask(${t.id})" />
-          <span class="${t.done ? "done" : ""}">${t.title}</span>
-        `;
-        row.addEventListener("click", () => selectTask(t.id));
-        list.appendChild(row);
-      });
-
-      if (!data.today_tasks.some((t) => t.id === selectedTaskId)) {
-        selectedTaskId = null;
-      }
-      updateSelectionUI();
+      refreshActiveView();
     }
 
     async function toggleTask(id) {
@@ -186,7 +290,147 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id }),
       });
-      loadTasks();
+      refreshActiveView();
+    }
+
+    function makeTaskRow(t, showDate = false) {
+      const row = document.createElement("div");
+      row.className = "task" + (t.id === selectedTaskId ? " selected" : "");
+      row.dataset.id = t.id;
+      row.innerHTML = `
+        <input type="checkbox" ${t.done ? "checked" : ""} onclick="event.stopPropagation()" onchange="toggleTask(${t.id})" />
+        <span class="${t.done ? "done" : ""}">${t.title}</span>
+        ${showDate ? `<span class="date-badge">${formatShortDate(t.task_date)}</span>` : ""}
+      `;
+      row.addEventListener("click", () => selectTask(t.id));
+      return row;
+    }
+
+    async function loadHome() {
+      const [todayRes, upRes] = await Promise.all([
+        fetch("/api/tasks"),
+        fetch("/api/tasks/upcoming"),
+      ]);
+      const data = await todayRes.json();
+      const upData = await upRes.json();
+
+      document.getElementById("pct").textContent = `${data.week_pct}%`;
+      document.getElementById("counts").textContent = `${data.week_completed} / ${data.week_total} tasks`;
+      document.getElementById("barFill").style.width = `${data.week_pct}%`;
+
+      const list = document.getElementById("taskList");
+      list.innerHTML = data.today_tasks.length ? "" : `<div class="muted">No tasks for today.</div>`;
+      data.today_tasks.forEach((t) => list.appendChild(makeTaskRow(t)));
+
+      const upList = document.getElementById("upcomingList");
+      upList.innerHTML = upData.upcoming_tasks.length ? "" : `<div class="muted">Nothing scheduled for the next 7 days.</div>`;
+      upData.upcoming_tasks.forEach((t) => upList.appendChild(makeTaskRow(t, true)));
+
+      if (selectedTaskId !== null && ![...data.today_tasks, ...upData.upcoming_tasks].some((t) => t.id === selectedTaskId)) {
+        selectedTaskId = null;
+      }
+      ["deleteBtn", "dayDeleteBtn", "totalDeleteBtn"].forEach((id) => {
+        const b = document.getElementById(id);
+        if (b) b.disabled = selectedTaskId === null;
+      });
+    }
+
+    function shiftCalendar(dir) {
+      if (currentView === "week") {
+        calCursor.setDate(calCursor.getDate() + dir * 7);
+      } else {
+        calCursor.setMonth(calCursor.getMonth() + dir);
+      }
+      loadCalendar();
+    }
+
+    async function loadCalendar() {
+      const todayIso = toISODate(new Date());
+      let start, end;
+
+      if (currentView === "week") {
+        start = new Date(calCursor);
+        start.setDate(start.getDate() - start.getDay());
+        end = new Date(start);
+        end.setDate(start.getDate() + 6);
+        document.getElementById("calTitle").textContent =
+          `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${end.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+      } else {
+        const firstOfMonth = new Date(calCursor.getFullYear(), calCursor.getMonth(), 1);
+        const lastOfMonth = new Date(calCursor.getFullYear(), calCursor.getMonth() + 1, 0);
+        start = new Date(firstOfMonth);
+        start.setDate(start.getDate() - start.getDay());
+        end = new Date(lastOfMonth);
+        end.setDate(end.getDate() + (6 - end.getDay()));
+        document.getElementById("calTitle").textContent =
+          calCursor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+      }
+
+      const res = await fetch(`/api/calendar?start=${toISODate(start)}&end=${toISODate(end)}`);
+      const data = await res.json();
+      cachedTasks = data.tasks;
+
+      const byDate = {};
+      cachedTasks.forEach((t) => {
+        if (!byDate[t.task_date]) byDate[t.task_date] = [];
+        byDate[t.task_date].push(t);
+      });
+
+      const grid = document.getElementById("calGrid");
+      grid.innerHTML = "";
+      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+        const iso = toISODate(d);
+        const cell = document.createElement("div");
+        cell.className = "cal-day";
+        if (currentView === "month" && d.getMonth() !== calCursor.getMonth()) {
+          cell.classList.add("other-month");
+        }
+        if (iso === todayIso) cell.classList.add("today");
+        if (iso === selectedDateStr) cell.classList.add("selected-day");
+
+        const dots = (byDate[iso] || []).slice(0, 5)
+          .map((t) => `<span class="dot ${t.done ? "done-dot" : ""}"></span>`).join("");
+
+        cell.innerHTML = `<div>${d.getDate()}</div><div class="dot-row">${dots}</div>`;
+        cell.onclick = () => {
+          selectedDateStr = iso;
+          selectedTaskId = null;
+          renderDayPanel();
+          loadCalendar();
+        };
+        grid.appendChild(cell);
+      }
+      renderDayPanel();
+    }
+
+    function renderDayPanel() {
+      document.getElementById("selectedDayTitle").textContent = formatShortDate(selectedDateStr);
+      const list = document.getElementById("dayTaskList");
+      const dayTasks = cachedTasks.filter((t) => t.task_date === selectedDateStr);
+      list.innerHTML = dayTasks.length ? "" : `<div class="muted">No tasks scheduled for this day.</div>`;
+      dayTasks.forEach((t) => list.appendChild(makeTaskRow(t)));
+      document.getElementById("dayDeleteBtn").disabled = selectedTaskId === null;
+    }
+
+    async function loadTotal() {
+      document.getElementById("totalDate").value = selectedDateStr;
+      const res = await fetch("/api/calendar");
+      const data = await res.json();
+      const list = document.getElementById("totalTaskList");
+      list.innerHTML = data.tasks.length ? "" : `<div class="muted">No tasks scheduled yet.</div>`;
+
+      let lastDate = null;
+      data.tasks.forEach((t) => {
+        if (t.task_date !== lastDate) {
+          lastDate = t.task_date;
+          const h = document.createElement("div");
+          h.className = "group-title";
+          h.textContent = formatShortDate(t.task_date);
+          list.appendChild(h);
+        }
+        list.appendChild(makeTaskRow(t));
+      });
+      document.getElementById("totalDeleteBtn").disabled = selectedTaskId === null;
     }
 
     document.getElementById("addForm").addEventListener("submit", async (e) => {
@@ -195,13 +439,38 @@
       await fetch("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: input.value }),
+        body: JSON.stringify({ title: input.value, due_date: toISODate(new Date()) }),
       });
       input.value = "";
-      loadTasks();
+      loadHome();
     });
 
-    loadTasks();
+    document.getElementById("dayAddForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("dayNewTask");
+      await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: input.value, due_date: selectedDateStr }),
+      });
+      input.value = "";
+      loadCalendar();
+    });
+
+    document.getElementById("totalAddForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const titleInput = document.getElementById("totalNewTask");
+      const dateInput = document.getElementById("totalDate");
+      await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: titleInput.value, due_date: dateInput.value }),
+      });
+      titleInput.value = "";
+      loadTotal();
+    });
+
+    loadHome();
   </script>
 </body>
 </html>

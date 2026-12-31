@@ -1,54 +1,65 @@
-import os
 import json
-from datetime import datetime, date
-from flask import Flask, render_template, request, jsonify, send_from_directory
+import os
+from datetime import date, timedelta
+
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from pywebpush import webpush, WebPushException
+from flask import Flask, jsonify, render_template, request
+from pywebpush import WebPushException, webpush
 
 app = Flask(__name__)
 
-DATABASE_URL = os.environ["DATABASE_URL"]
-VAPID_PUBLIC_KEY = os.environ["VAPID_PUBLIC_KEY"]
-VAPID_PRIVATE_KEY = os.environ["VAPID_PRIVATE_KEY"]
-VAPID_EMAIL = os.environ.get("VAPID_EMAIL", "mailto:you@example.com")
-CRON_SECRET = os.environ["CRON_SECRET"]
+DATABASE_URL = os.environ.get("DATABASE_URL")
+VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "")
+VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "")
+VAPID_EMAIL = os.environ.get("VAPID_EMAIL", "mailto:example@example.com")
+CRON_SECRET = os.environ.get("CRON_SECRET", "")
 
-DEFAULT_WEEKDAY_TASKS = [
-    "Check school work",
-    "Add this week's deadlines to calendar",
-]
 
 def get_db():
-    return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+    return psycopg2.connect(DATABASE_URL)
 
-def current_week_key():
-    iso = date.today().isocalendar()
-    return f"{iso.year}-W{iso.week}"
 
-def ensure_weekday_tasks():
-    if datetime.today().weekday() >= 5:  # Skip Sat/Sun
-        return
-    today = date.today()
-    week = current_week_key()
-    with get_db() as conn, conn.cursor() as cur:
-        cur.execute("SELECT title FROM tasks WHERE task_date = %s", (today,))
-        existing = {row["title"] for row in cur.fetchall()}
-        for title in DEFAULT_WEEKDAY_TASKS:
-            if title not in existing:
-                cur.execute(
-                    "INSERT INTO tasks (title, task_date, week_key) VALUES (%s, %s, %s)",
-                    (title, today, week),
-                )
+def init_db():
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                id SERIAL PRIMARY KEY,
+                title TEXT NOT NULL,
+                task_date DATE NOT NULL DEFAULT CURRENT_DATE,
+                done BOOLEAN NOT NULL DEFAULT FALSE
+            );
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS push_subscriptions (
+                id SERIAL PRIMARY KEY,
+                subscription_json TEXT NOT NULL UNIQUE
+            );
+            """
+        )
+    conn.commit()
+    conn.close()
+
 
 def send_push_to_all(title: str, body: str):
+    if not VAPID_PRIVATE_KEY:
+        print("VAPID_PRIVATE_KEY is missing; skipping push.")
+        return
+
     payload = json.dumps({"title": title, "body": body})
-    with get_db() as conn, conn.cursor() as cur:
+    conn = get_db()
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute("SELECT id, subscription_json FROM push_subscriptions")
-        for row in cur.fetchall():
+        rows = cur.fetchall()
+        for row in rows:
             try:
+                sub_info = json.loads(row["subscription_json"])
                 webpush(
-                    subscription_info=json.loads(row["subscription_json"]),
+                    subscription_info=sub_info,
                     data=payload,
                     vapid_private_key=VAPID_PRIVATE_KEY,
                     vapid_claims={"sub": VAPID_EMAIL},
@@ -57,95 +68,126 @@ def send_push_to_all(title: str, body: str):
                 print("WebPush error:", ex)
                 if ex.response is not None:
                     print("Status:", ex.response.status_code, "Body:", ex.response.text)
-                if ex.response and ex.response.status_code in (404, 410):
-                    cur.execute("DELETE FROM push_subscriptions WHERE id = %s", (row["id"],))
+                    if ex.response.status_code in (404, 410):
+                        cur.execute(
+                            "DELETE FROM push_subscriptions WHERE id = %s",
+                            (row["id"],),
+                        )
+    conn.commit()
+    conn.close()
+
 
 @app.route("/")
 def index():
     return render_template("index.html", vapid_public_key=VAPID_PUBLIC_KEY)
 
-@app.route("/sw.js")
-def service_worker():
-    return send_from_directory("static", "sw.js", mimetype="application/javascript")
-
-@app.route("/manifest.json")
-def manifest():
-    return send_from_directory("static", "manifest.json")
-
-@app.route("/api/tasks", methods=["GET"])
-def get_tasks():
-    ensure_weekday_tasks()
-    today = date.today()
-    week = current_week_key()
-    with get_db() as conn, conn.cursor() as cur:
-        cur.execute("SELECT * FROM tasks WHERE task_date = %s ORDER BY id", (today,))
-        today_tasks = cur.fetchall()
-        cur.execute(
-            "SELECT COUNT(*) AS total, SUM(CASE WHEN done THEN 1 ELSE 0 END) AS done FROM tasks WHERE week_key = %s",
-            (week,),
-        )
-        stats = cur.fetchone()
-    total = stats["total"] or 0
-    done = stats["done"] or 0
-    pct = round((done / total) * 100) if total else 0
-    return jsonify({"today_tasks": today_tasks, "week_completed": done, "week_total": total, "week_pct": pct})
-
-@app.route("/api/tasks", methods=["POST"])
-def add_task():
-    title = (request.json or {}).get("title", "").strip()
-    if not title:
-        return jsonify({"error": "Empty task"}), 400
-    with get_db() as conn, conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO tasks (title, task_date, week_key) VALUES (%s, %s, %s)",
-            (title, date.today(), current_week_key()),
-        )
-    return jsonify({"ok": True})
-
-@app.route("/api/tasks/toggle", methods=["POST"])
-def toggle_task():
-    task_id = (request.json or {}).get("id")
-    with get_db() as conn, conn.cursor() as cur:
-        cur.execute("UPDATE tasks SET done = NOT done WHERE id = %s", (task_id,))
-    return jsonify({"ok": True})
 
 @app.route("/api/subscribe", methods=["POST"])
 def subscribe():
-    sub = json.dumps(request.json)
-    with get_db() as conn, conn.cursor() as cur:
+    sub = request.get_json()
+    if not sub:
+        return jsonify({"error": "Missing subscription"}), 400
+
+    sub_json = json.dumps(sub)
+    conn = get_db()
+    with conn.cursor() as cur:
         cur.execute(
-            "INSERT INTO push_subscriptions (subscription_json) VALUES (%s) ON CONFLICT DO NOTHING",
-            (sub,),
+            """
+            INSERT INTO push_subscriptions (subscription_json)
+            VALUES (%s)
+            ON CONFLICT (subscription_json) DO NOTHING
+            """,
+            (sub_json,),
         )
+    conn.commit()
+    conn.close()
     return jsonify({"ok": True})
 
-# --- Vercel Cron Endpoints (Vercel sends GET + Bearer CRON_SECRET) ---
-def check_cron_auth():
-    return request.headers.get("Authorization") == f"Bearer {CRON_SECRET}"
 
-@app.route("/api/cron/daily", methods=["GET"])
-def cron_daily():
-    if not check_cron_auth():
-        return jsonify({"error": "Unauthorized"}), 401
-    ensure_weekday_tasks()
-    send_push_to_all("Today's Orders", "Check school work and review today's tasks.")
-    return jsonify({"ok": True})
+@app.route("/api/tasks", methods=["GET"])
+def get_tasks():
+    today = date.today()
+    # Monday through Sunday of the current week
+    week_start = today - timedelta(days=today.weekday())
+    week_end = week_start + timedelta(days=6)
 
-@app.route("/api/cron/weekly", methods=["GET"])
-def cron_weekly():
-    if not check_cron_auth():
-        return jsonify({"error": "Unauthorized"}), 401
-    with get_db() as conn, conn.cursor() as cur:
+    conn = get_db()
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
-            "SELECT COUNT(*) AS total, SUM(CASE WHEN done THEN 1 ELSE 0 END) AS done FROM tasks WHERE week_key = %s",
-            (current_week_key(),),
+            """
+            SELECT id, title, task_date::text AS task_date, done
+            FROM tasks
+            WHERE task_date = %s
+            ORDER BY id ASC
+            """,
+            (today,),
+        )
+        today_tasks = cur.fetchall()
+
+        cur.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE done) AS completed
+            FROM tasks
+            WHERE task_date BETWEEN %s AND %s
+            """,
+            (week_start, week_end),
         )
         stats = cur.fetchone()
-    total = stats["total"] or 0
-    done = stats["done"] or 0
-    pct = round((done / total) * 100) if total else 0
-    send_push_to_all("Weekly Task Report", f"Completed {done}/{total} tasks this week ({pct}%).")
+    conn.close()
+
+    week_total = stats["total"] or 0
+    week_completed = stats["completed"] or 0
+    week_pct = round((week_completed / week_total) * 100) if week_total > 0 else 0
+
+    return jsonify(
+        {
+            "today_tasks": today_tasks,
+            "week_total": week_total,
+            "week_completed": week_completed,
+            "week_pct": week_pct,
+        }
+    )
+
+
+@app.route("/api/tasks", methods=["POST"])
+def add_task():
+    data = request.get_json() or {}
+    title = (data.get("title") or "").strip()
+    if not title:
+        return jsonify({"error": "Title required"}), 400
+
+    due_date_str = data.get("due_date") or date.today().isoformat()
+    task_date = date.fromisoformat(due_date_str)
+
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO tasks (title, task_date, done) VALUES (%s, %s, FALSE)",
+            (title, task_date),
+        )
+    conn.commit()
+    conn.close()
     return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/toggle", methods=["POST"])
+def toggle_task():
+    data = request.get_json() or {}
+    task_id = data.get("id")
+    if not task_id:
+        return jsonify({"error": "Missing task id"}), 400
+
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE tasks SET done = NOT done WHERE id = %s",
+            (task_id,),
+        )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
 
 @app.route("/api/tasks/delete", methods=["POST"])
 def delete_task():
@@ -160,3 +202,69 @@ def delete_task():
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
+
+
+@app.route("/api/calendar", methods=["GET"])
+def get_calendar():
+    start_str = request.args.get("start")
+    end_str = request.args.get("end")
+
+    conn = get_db()
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        if start_str and end_str:
+            cur.execute(
+                """
+                SELECT id, title, task_date::text AS task_date, done
+                FROM tasks
+                WHERE task_date BETWEEN %s AND %s
+                ORDER BY task_date ASC, id ASC
+                """,
+                (start_str, end_str),
+            )
+        else:
+            cur.execute(
+                """
+                SELECT id, title, task_date::text AS task_date, done
+                FROM tasks
+                ORDER BY task_date ASC, id ASC
+                """
+            )
+        rows = cur.fetchall()
+    conn.close()
+    return jsonify({"tasks": rows})
+
+
+@app.route("/api/tasks/upcoming", methods=["GET"])
+def get_upcoming():
+    tomorrow = date.today() + timedelta(days=1)
+    week_out = date.today() + timedelta(days=7)
+
+    conn = get_db()
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            """
+            SELECT id, title, task_date::text AS task_date, done
+            FROM tasks
+            WHERE task_date BETWEEN %s AND %s
+            ORDER BY task_date ASC, id ASC
+            """,
+            (tomorrow, week_out),
+        )
+        rows = cur.fetchall()
+    conn.close()
+    return jsonify({"upcoming_tasks": rows})
+
+
+@app.route("/api/cron/daily", methods=["GET"])
+def cron_daily():
+    auth_header = request.headers.get("Authorization", "")
+    if not CRON_SECRET or auth_header != f"Bearer {CRON_SECRET}":
+        return jsonify({"error": "Unauthorized"}), 401
+
+    send_push_to_all("Today's Orders", "Check school work and review today's tasks.")
+    return jsonify({"ok": True})
+
+
+if __name__ == "__main__":
+    init_db()
+    app.run(debug=True)
