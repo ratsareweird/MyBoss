@@ -27,20 +27,39 @@
     .pct { font-size: 2rem; font-weight: 700; margin: 4px 0; }
     .bar { background: #333; border-radius: 8px; height: 10px; overflow: hidden; }
     .bar-fill { background: #34c759; height: 100%; transition: width 0.25s; }
+    .task-block { border-bottom: 1px solid #2c2c2c; padding: 4px 0; }
+    .task-block:last-child { border-bottom: none; }
     .task {
       display: flex; align-items: center; gap: 12px;
-      padding: 12px 8px; border-bottom: 1px solid #2c2c2c; font-size: 1rem;
+      padding: 10px 8px; font-size: 1rem;
       cursor: pointer; border-radius: 8px;
     }
-    .task:last-child { border-bottom: none; }
     .task.selected { background: #2c2c2c; }
     .task input[type="checkbox"] { width: 22px; height: 22px; accent-color: #34c759; flex-shrink: 0; }
-    .task span { flex: 1; }
-    .date-badge {
-      font-size: 0.78rem; color: #aaa; background: #2c2c2c;
-      padding: 3px 8px; border-radius: 6px; flex-shrink: 0;
+    .task span.title { flex: 1; }
+    .date-badge, .sub-badge {
+      font-size: 0.75rem; color: #aaa; background: #2c2c2c;
+      padding: 3px 7px; border-radius: 6px; flex-shrink: 0;
     }
     .done { text-decoration: line-through; color: #777; }
+    .subtasks { margin: 2px 0 8px 34px; display: flex; flex-direction: column; gap: 6px; }
+    .subtask-row {
+      display: flex; align-items: center; gap: 10px; font-size: 0.92rem; color: #ddd;
+    }
+    .subtask-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: #34c759; flex-shrink: 0; }
+    .subtask-row span { flex: 1; }
+    .sub-del {
+      background: transparent; color: #888; border: none; padding: 2px 6px;
+      font-size: 1.1rem; line-height: 1; cursor: pointer;
+    }
+    .sub-form { display: flex; gap: 6px; margin: 6px 0 8px 34px; }
+    .sub-form input[type="text"] {
+      flex: 1; padding: 8px 10px; border-radius: 8px; border: none;
+      background: #2c2c2c; color: #fff; font-size: 0.88rem;
+    }
+    .sub-form button {
+      padding: 8px 12px; border-radius: 8px; font-size: 0.85rem;
+    }
     form { display: flex; gap: 8px; margin-top: 12px; }
     input[type="text"] {
       flex: 1; padding: 11px; border-radius: 10px; border: none;
@@ -119,6 +138,9 @@
     <div class="card">
       <h3 style="margin:0 0 8px;">Upcoming This Week</h3>
       <div id="upcomingList"><div class="muted">Loading...</div></div>
+      <button type="button" id="upcomingDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
+        Delete Selected
+      </button>
     </div>
 
     <button class="push-btn" onclick="enablePush()">Enable Push Notifications</button>
@@ -233,10 +255,11 @@
 
     function selectTask(id) {
       selectedTaskId = selectedTaskId === id ? null : id;
-      document.querySelectorAll(".task").forEach((el) => {
-        el.classList.toggle("selected", Number(el.dataset.id) === selectedTaskId);
-      });
-      ["deleteBtn", "dayDeleteBtn"].forEach((btnId) => {
+      refreshActiveView();
+    }
+
+    function updateDeleteButtons() {
+      ["deleteBtn", "upcomingDeleteBtn", "dayDeleteBtn"].forEach((btnId) => {
         const b = document.getElementById(btnId);
         if (b) b.disabled = selectedTaskId === null;
       });
@@ -262,17 +285,87 @@
       refreshActiveView();
     }
 
+    async function addSubtask(taskId, title) {
+      await fetch("/api/subtasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ task_id: taskId, title }),
+      });
+      refreshActiveView();
+    }
+
+    async function toggleSubtask(subId) {
+      await fetch("/api/subtasks/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: subId }),
+      });
+      refreshActiveView();
+    }
+
+    async function deleteSubtask(subId) {
+      await fetch("/api/subtasks/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: subId }),
+      });
+      refreshActiveView();
+    }
+
     function makeTaskRow(t, showDate = false) {
+      const block = document.createElement("div");
+      block.className = "task-block";
+
+      const isSelected = t.id === selectedTaskId;
+      const subs = t.subtasks || [];
+      const subDone = subs.filter((s) => s.done).length;
+      const subBadge = subs.length > 0 ? `<span class="sub-badge">${subDone}/${subs.length}</span>` : "";
+
       const row = document.createElement("div");
-      row.className = "task" + (t.id === selectedTaskId ? " selected" : "");
+      row.className = "task" + (isSelected ? " selected" : "");
       row.dataset.id = t.id;
       row.innerHTML = `
         <input type="checkbox" ${t.done ? "checked" : ""} onclick="event.stopPropagation()" onchange="toggleTask(${t.id})" />
-        <span class="${t.done ? "done" : ""}">${t.title}</span>
+        <span class="title ${t.done ? "done" : ""}">${t.title}</span>
+        ${subBadge}
         ${showDate ? `<span class="date-badge">${formatShortDate(t.task_date)}</span>` : ""}
       `;
       row.addEventListener("click", () => selectTask(t.id));
-      return row;
+      block.appendChild(row);
+
+      if (subs.length > 0) {
+        const subWrap = document.createElement("div");
+        subWrap.className = "subtasks";
+        subs.forEach((s) => {
+          const sRow = document.createElement("div");
+          sRow.className = "subtask-row";
+          sRow.innerHTML = `
+            <input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleSubtask(${s.id})" />
+            <span class="${s.done ? "done" : ""}">${s.title}</span>
+            <button type="button" class="sub-del" title="Remove subtask" onclick="deleteSubtask(${s.id})">×</button>
+          `;
+          subWrap.appendChild(sRow);
+        });
+        block.appendChild(subWrap);
+      }
+
+      if (isSelected) {
+        const subForm = document.createElement("form");
+        subForm.className = "sub-form";
+        subForm.innerHTML = `
+          <input type="text" placeholder="Add a subtask..." required />
+          <button type="submit">+ Sub</button>
+        `;
+        subForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const input = subForm.querySelector("input");
+          if (!input.value.trim()) return;
+          await addSubtask(t.id, input.value.trim());
+        });
+        block.appendChild(subForm);
+      }
+
+      return block;
     }
 
     async function loadHome() {
@@ -287,6 +380,10 @@
       document.getElementById("counts").textContent = `${data.week_completed} / ${data.week_total} tasks`;
       document.getElementById("barFill").style.width = `${data.week_pct}%`;
 
+      if (selectedTaskId !== null && ![...data.today_tasks, ...upData.upcoming_tasks].some((t) => t.id === selectedTaskId)) {
+        selectedTaskId = null;
+      }
+
       const list = document.getElementById("taskList");
       list.innerHTML = data.today_tasks.length ? "" : `<div class="muted">No tasks for today.</div>`;
       data.today_tasks.forEach((t) => list.appendChild(makeTaskRow(t)));
@@ -295,13 +392,7 @@
       upList.innerHTML = upData.upcoming_tasks.length ? "" : `<div class="muted">Nothing scheduled for the next 7 days.</div>`;
       upData.upcoming_tasks.forEach((t) => upList.appendChild(makeTaskRow(t, true)));
 
-      if (selectedTaskId !== null && ![...data.today_tasks, ...upData.upcoming_tasks].some((t) => t.id === selectedTaskId)) {
-        selectedTaskId = null;
-      }
-      ["deleteBtn", "dayDeleteBtn"].forEach((id) => {
-        const b = document.getElementById(id);
-        if (b) b.disabled = selectedTaskId === null;
-      });
+      updateDeleteButtons();
     }
 
     function shiftCalendar(dir) {
@@ -364,17 +455,21 @@
       const dayTasks = cachedTasks.filter((t) => t.task_date === selectedDateStr);
       list.innerHTML = dayTasks.length ? "" : `<div class="muted">No tasks scheduled for this day.</div>`;
       dayTasks.forEach((t) => list.appendChild(makeTaskRow(t)));
-      document.getElementById("dayDeleteBtn").disabled = selectedTaskId === null;
+      updateDeleteButtons();
     }
 
     document.getElementById("addForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const input = document.getElementById("newTask");
-      await fetch("/api/tasks", {
+      const res = await fetch("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: input.value, due_date: toISODate(new Date()) }),
       });
+      if (!res.ok) {
+        alert("Failed to add task: " + (await res.text()));
+        return;
+      }
       input.value = "";
       loadHome();
     });
@@ -382,11 +477,15 @@
     document.getElementById("dayAddForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const input = document.getElementById("dayNewTask");
-      await fetch("/api/tasks", {
+      const res = await fetch("/api/tasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: input.value, due_date: selectedDateStr }),
       });
+      if (!res.ok) {
+        alert("Failed to add task: " + (await res.text()));
+        return;
+      }
       input.value = "";
       loadCalendar();
     });

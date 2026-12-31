@@ -29,6 +29,17 @@ def init_db():
                 id SERIAL PRIMARY KEY,
                 title TEXT NOT NULL,
                 task_date DATE NOT NULL DEFAULT CURRENT_DATE,
+                week_key TEXT NOT NULL,
+                done BOOLEAN NOT NULL DEFAULT FALSE
+            );
+            """
+        )
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS subtasks (
+                id SERIAL PRIMARY KEY,
+                task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                title TEXT NOT NULL,
                 done BOOLEAN NOT NULL DEFAULT FALSE
             );
             """
@@ -43,6 +54,49 @@ def init_db():
         )
     conn.commit()
     conn.close()
+
+
+def attach_subtasks(cur, tasks):
+    """Fetch and attach subtasks list to each task dict."""
+    if not tasks:
+        return tasks
+    task_ids = [t["id"] for t in tasks]
+    cur.execute(
+        """
+        SELECT id, task_id, title, done
+        FROM subtasks
+        WHERE task_id = ANY(%s)
+        ORDER BY id ASC
+        """,
+        (task_ids,),
+    )
+    subs_by_task = {tid: [] for tid in task_ids}
+    for row in cur.fetchall():
+        subs_by_task[row["task_id"]].append(row)
+    for t in tasks:
+        t["subtasks"] = subs_by_task.get(t["id"], [])
+    return tasks
+
+
+def sync_parent_done(cur, task_id):
+    """Auto-check parent task iff it has subtasks and all of them are done."""
+    cur.execute(
+        """
+        SELECT COUNT(*) AS total,
+               COUNT(*) FILTER (WHERE done) AS completed
+        FROM subtasks
+        WHERE task_id = %s
+        """,
+        (task_id,),
+    )
+    stats = cur.fetchone()
+    total = stats[0] if stats else 0
+    completed = stats[1] if stats else 0
+    if total > 0:
+        cur.execute(
+            "UPDATE tasks SET done = %s WHERE id = %s",
+            (completed == total, task_id),
+        )
 
 
 def send_push_to_all(title: str, body: str):
@@ -107,9 +161,8 @@ def subscribe():
 @app.route("/api/tasks", methods=["GET"])
 def get_tasks():
     today = date.today()
-    # Monday through Sunday of the current week
-    week_start = today - timedelta(days=today.weekday())
-    week_end = week_start + timedelta(days=6)
+    iso_year, iso_week, _ = today.isocalendar()
+    current_week_key = f"{iso_year}-W{iso_week:02d}"
 
     conn = get_db()
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -122,16 +175,16 @@ def get_tasks():
             """,
             (today,),
         )
-        today_tasks = cur.fetchall()
+        today_tasks = attach_subtasks(cur, cur.fetchall())
 
         cur.execute(
             """
             SELECT COUNT(*) AS total,
                    COUNT(*) FILTER (WHERE done) AS completed
             FROM tasks
-            WHERE task_date BETWEEN %s AND %s
+            WHERE week_key = %s
             """,
-            (week_start, week_end),
+            (current_week_key,),
         )
         stats = cur.fetchone()
     conn.close()
@@ -183,9 +236,16 @@ def toggle_task():
     conn = get_db()
     with conn.cursor() as cur:
         cur.execute(
-            "UPDATE tasks SET done = NOT done WHERE id = %s",
+            "UPDATE tasks SET done = NOT done WHERE id = %s RETURNING done",
             (task_id,),
         )
+        row = cur.fetchone()
+        # Keep subtasks in sync when manually toggling parent task
+        if row is not None:
+            cur.execute(
+                "UPDATE subtasks SET done = %s WHERE task_id = %s",
+                (row[0], task_id),
+            )
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
@@ -201,6 +261,69 @@ def delete_task():
     conn = get_db()
     with conn.cursor() as cur:
         cur.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/subtasks", methods=["POST"])
+def add_subtask():
+    data = request.get_json() or {}
+    task_id = data.get("task_id")
+    title = (data.get("title") or "").strip()
+    if not task_id or not title:
+        return jsonify({"error": "task_id and title required"}), 400
+
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO subtasks (task_id, title, done) VALUES (%s, %s, FALSE)",
+            (task_id, title),
+        )
+        # Adding an unfinished subtask unchecks the parent task
+        sync_parent_done(cur, task_id)
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/subtasks/toggle", methods=["POST"])
+def toggle_subtask():
+    data = request.get_json() or {}
+    sub_id = data.get("id")
+    if not sub_id:
+        return jsonify({"error": "Missing subtask id"}), 400
+
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE subtasks SET done = NOT done WHERE id = %s RETURNING task_id",
+            (sub_id,),
+        )
+        row = cur.fetchone()
+        if row:
+            sync_parent_done(cur, row[0])
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/subtasks/delete", methods=["POST"])
+def delete_subtask():
+    data = request.get_json() or {}
+    sub_id = data.get("id")
+    if not sub_id:
+        return jsonify({"error": "Missing subtask id"}), 400
+
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM subtasks WHERE id = %s RETURNING task_id",
+            (sub_id,),
+        )
+        row = cur.fetchone()
+        if row:
+            sync_parent_done(cur, row[0])
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
@@ -231,7 +354,7 @@ def get_calendar():
                 ORDER BY task_date ASC, id ASC
                 """
             )
-        rows = cur.fetchall()
+        rows = attach_subtasks(cur, cur.fetchall())
     conn.close()
     return jsonify({"tasks": rows})
 
@@ -252,7 +375,7 @@ def get_upcoming():
             """,
             (tomorrow, week_out),
         )
-        rows = cur.fetchall()
+        rows = attach_subtasks(cur, cur.fetchall())
     conn.close()
     return jsonify({"upcoming_tasks": rows})
 
