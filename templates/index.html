@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Tasks" />
+  <link rel="manifest" href="/manifest.json" />
+  <title>Daily Tasks</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #111; color: #f5f5f5;
+      margin: 0; padding: 20px; max-width: 500px; margin-inline: auto;
+    }
+    .card { background: #1e1e1e; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+    .pct { font-size: 2rem; font-weight: 700; margin: 4px 0; }
+    .bar { background: #333; border-radius: 8px; height: 10px; overflow: hidden; }
+    .bar-fill { background: #34c759; height: 100%; transition: width 0.25s; }
+    .task {
+      display: flex; align-items: center; gap: 12px;
+      padding: 12px 0; border-bottom: 1px solid #2c2c2c; font-size: 1.05rem;
+    }
+    .task:last-child { border-bottom: none; }
+    .task input { width: 22px; height: 22px; accent-color: #34c759; }
+    .done { text-decoration: line-through; color: #777; }
+    form { display: flex; gap: 8px; margin-top: 12px; }
+    input[type="text"] {
+      flex: 1; padding: 12px; border-radius: 10px; border: none;
+      background: #2c2c2c; color: #fff; font-size: 1rem;
+    }
+    button {
+      padding: 12px 16px; border-radius: 10px; border: none;
+      background: #0a84ff; color: #fff; font-weight: 600; font-size: 1rem;
+    }
+    .push-btn { width: 100%; background: #2c2c2c; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div style="color:#aaa;font-size:0.9rem;">This Week</div>
+    <div class="pct" id="pct">0%</div>
+    <div id="counts" style="color:#aaa;font-size:0.9rem;margin-bottom:8px;">0 / 0 tasks</div>
+    <div class="bar"><div class="bar-fill" id="barFill" style="width:0%"></div></div>
+  </div>
+
+  <div class="card">
+    <h3 style="margin:0 0 8px;">Today's Tasks</h3>
+    <div id="taskList"></div>
+    <form id="addForm">
+      <input type="text" id="newTask" placeholder="Add a task for today..." required />
+      <button type="submit">Add</button>
+    </form>
+  </div>
+
+  <button class="push-btn" onclick="enablePush()">Enable Push Notifications</button>
+
+  <script>
+    const VAPID_PUBLIC_KEY = "{{ vapid_public_key }}";
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const raw = atob(base64);
+      return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+    }
+
+    async function enablePush() {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+        alert("Add this app to your iPhone Home Screen first.");
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") return;
+
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      });
+
+      await fetch("/api/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sub),
+      });
+      alert("Push notifications enabled!");
+    }
+
+    async function loadTasks() {
+      const res = await fetch("/api/tasks");
+      const data = await res.json();
+      document.getElementById("pct").textContent = `${data.week_pct}%`;
+      document.getElementById("counts").textContent = `${data.week_completed} / ${data.week_total} tasks`;
+      document.getElementById("barFill").style.width = `${data.week_pct}%`;
+
+      const list = document.getElementById("taskList");
+      list.innerHTML = "";
+      data.today_tasks.forEach((t) => {
+        const row = document.createElement("label");
+        row.className = "task";
+        row.innerHTML = `
+          <input type="checkbox" ${t.done ? "checked" : ""} onchange="toggleTask(${t.id})" />
+          <span class="${t.done ? "done" : ""}">${t.title}</span>
+        `;
+        list.appendChild(row);
+      });
+    }
+
+    async function toggleTask(id) {
+      await fetch("/api/tasks/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
+      loadTasks();
+    }
+
+    document.getElementById("addForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = document.getElementById("newTask");
+      await fetch("/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: input.value }),
+      });
+      input.value = "";
+      loadTasks();
+    });
+
+    loadTasks();
+  </script>
+</body>
+</html>
