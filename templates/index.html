@@ -91,13 +91,13 @@
 </head>
 <body>
   <div class="tabs">
-    <button class="tab active" onclick="switchView('day', this)">Day</button>
+    <button class="tab active" onclick="switchView('home', this)">Home</button>
     <button class="tab" onclick="switchView('week', this)">Week</button>
     <button class="tab" onclick="switchView('month', this)">Month</button>
   </div>
 
-  <!-- DAY VIEW -->
-  <div id="view-day">
+  <!-- HOME VIEW -->
+  <div id="view-home">
     <div class="card">
       <div style="color:#aaa;font-size:0.9rem;">This Week</div>
       <div class="pct" id="pct">0%</div>
@@ -154,7 +154,7 @@
 
   <script>
     const VAPID_PUBLIC_KEY = "{{ vapid_public_key }}";
-    let currentView = "day";
+    let currentView = "home";
     let selectedTaskId = null;
     let calCursor = new Date();
     let selectedDateStr = toISODate(new Date());
@@ -218,15 +218,15 @@
       document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
       btn.classList.add("active");
 
-      document.getElementById("view-day").classList.toggle("hidden", view !== "day");
+      document.getElementById("view-home").classList.toggle("hidden", view !== "home");
       document.getElementById("view-calendar").classList.toggle("hidden", view !== "week" && view !== "month");
 
       refreshActiveView();
     }
 
     function refreshActiveView() {
-      if (currentView === "day") {
-        loadDay();
+      if (currentView === "home") {
+        loadHome();
       } else {
         loadCalendar();
       }
@@ -276,7 +276,7 @@
       return row;
     }
 
-    async function loadDay() {
+    async function loadHome() {
       const [todayRes, upRes] = await Promise.all([
         fetch("/api/tasks"),
         fetch("/api/tasks/upcoming"),
@@ -391,7 +391,7 @@
         body: JSON.stringify({ title: input.value, due_date: toISODate(new Date()) }),
       });
       input.value = "";
-      loadDay();
+      loadHome();
     });
 
     document.getElementById("dayAddForm").addEventListener("submit", async (e) => {
@@ -406,7 +406,7 @@
       loadCalendar();
     });
 
-    loadDay();
+    loadHome();
   </script>
 </body>
 </html>
