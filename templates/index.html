@@ -19,10 +19,13 @@
     .bar-fill { background: #34c759; height: 100%; transition: width 0.25s; }
     .task {
       display: flex; align-items: center; gap: 12px;
-      padding: 12px 0; border-bottom: 1px solid #2c2c2c; font-size: 1.05rem;
+      padding: 12px 8px; border-bottom: 1px solid #2c2c2c; font-size: 1.05rem;
+      cursor: pointer; border-radius: 8px;
     }
     .task:last-child { border-bottom: none; }
+    .task.selected { background: #2c2c2c; }
     .task input { width: 22px; height: 22px; accent-color: #34c759; }
+    .task span { flex: 1; }
     .done { text-decoration: line-through; color: #777; }
     form { display: flex; gap: 8px; margin-top: 12px; }
     input[type="text"] {
@@ -32,18 +35,6 @@
     button {
       padding: 12px 16px; border-radius: 10px; border: none;
       background: #0a84ff; color: #fff; font-weight: 600; font-size: 1rem;
-    }
-    .push-btn { width: 100%; background: #2c2c2c; margin-top: 8px; }
-    .task {
-      cursor: pointer;
-      border-radius: 8px;
-      padding: 12px 8px;
-    }
-    .task.selected {
-      background: #2c2c2c;
-    }
-    .task span {
-      flex: 1;
     }
     .delete-btn {
       width: 100%;
@@ -59,6 +50,7 @@
       opacity: 0.7;
       cursor: not-allowed;
     }
+    .push-btn { width: 100%; background: #2c2c2c; margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -85,6 +77,7 @@
 
   <script>
     const VAPID_PUBLIC_KEY = "{{ vapid_public_key }}";
+    let selectedTaskId = null;
 
     function urlBase64ToUint8Array(base64String) {
       const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
@@ -94,25 +87,70 @@
     }
 
     async function enablePush() {
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
-        alert("Add this app to your iPhone Home Screen first.");
-        return;
+      try {
+        if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+          alert("Add this app to your iPhone Home Screen first.");
+          return;
+        }
+
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") {
+          alert("Notifications permission is: " + permission + ". Check iPhone Settings > Notifications > Tasks.");
+          return;
+        }
+
+        const reg = await navigator.serviceWorker.register("/sw.js");
+        await navigator.serviceWorker.ready;
+
+        // Remove any old subscription tied to a previous VAPID key
+        const existingSub = await reg.pushManager.getSubscription();
+        if (existingSub) {
+          await existingSub.unsubscribe();
+        }
+
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+        });
+
+        const res = await fetch("/api/subscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(sub),
+        });
+
+        if (!res.ok) {
+          throw new Error("Server returned " + res.status);
+        }
+
+        alert("Push notifications enabled!");
+      } catch (err) {
+        alert("Push error: " + err.message);
+        console.error(err);
       }
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") return;
+    }
 
-      const reg = await navigator.serviceWorker.register("/sw.js");
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+    function selectTask(id) {
+      selectedTaskId = selectedTaskId === id ? null : id;
+      updateSelectionUI();
+    }
+
+    function updateSelectionUI() {
+      document.querySelectorAll(".task").forEach((el) => {
+        el.classList.toggle("selected", Number(el.dataset.id) === selectedTaskId);
       });
+      document.getElementById("deleteBtn").disabled = selectedTaskId === null;
+    }
 
-      await fetch("/api/subscribe", {
+    async function deleteSelectedTask() {
+      if (selectedTaskId === null) return;
+      await fetch("/api/tasks/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(sub),
+        body: JSON.stringify({ id: selectedTaskId }),
       });
-      alert("Push notifications enabled!");
+      selectedTaskId = null;
+      loadTasks();
     }
 
     async function loadTasks() {
@@ -125,14 +163,21 @@
       const list = document.getElementById("taskList");
       list.innerHTML = "";
       data.today_tasks.forEach((t) => {
-        const row = document.createElement("label");
+        const row = document.createElement("div");
         row.className = "task";
+        row.dataset.id = t.id;
         row.innerHTML = `
-          <input type="checkbox" ${t.done ? "checked" : ""} onchange="toggleTask(${t.id})" />
+          <input type="checkbox" ${t.done ? "checked" : ""} onclick="event.stopPropagation()" onchange="toggleTask(${t.id})" />
           <span class="${t.done ? "done" : ""}">${t.title}</span>
         `;
+        row.addEventListener("click", () => selectTask(t.id));
         list.appendChild(row);
       });
+
+      if (!data.today_tasks.some((t) => t.id === selectedTaskId)) {
+        selectedTaskId = null;
+      }
+      updateSelectionUI();
     }
 
     async function toggleTask(id) {
