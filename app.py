@@ -146,3 +146,17 @@ def cron_weekly():
     pct = round((done / total) * 100) if total else 0
     send_push_to_all("Weekly Task Report", f"Completed {done}/{total} tasks this week ({pct}%).")
     return jsonify({"ok": True})
+
+@app.route("/api/tasks/delete", methods=["POST"])
+def delete_task():
+    data = request.get_json() or {}
+    task_id = data.get("id")
+    if not task_id:
+        return jsonify({"error": "Missing task id"}), 400
+
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM tasks WHERE id = %s", (task_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})

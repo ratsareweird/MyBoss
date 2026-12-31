@@ -34,6 +34,31 @@
       background: #0a84ff; color: #fff; font-weight: 600; font-size: 1rem;
     }
     .push-btn { width: 100%; background: #2c2c2c; margin-top: 8px; }
+    .task {
+      cursor: pointer;
+      border-radius: 8px;
+      padding: 12px 8px;
+    }
+    .task.selected {
+      background: #2c2c2c;
+    }
+    .task span {
+      flex: 1;
+    }
+    .delete-btn {
+      width: 100%;
+      margin-top: 10px;
+      background: #ff453a;
+      color: #fff;
+      font-weight: 600;
+      transition: opacity 0.2s, background 0.2s;
+    }
+    .delete-btn:disabled {
+      background: #3a3a3c;
+      color: #777;
+      opacity: 0.7;
+      cursor: not-allowed;
+    }
   </style>
 </head>
 <body>
@@ -51,6 +76,9 @@
       <input type="text" id="newTask" placeholder="Add a task for today..." required />
       <button type="submit">Add</button>
     </form>
+    <button type="button" id="deleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
+      Delete Selected
+    </button>
   </div>
 
   <button class="push-btn" onclick="enablePush()">Enable Push Notifications</button>
