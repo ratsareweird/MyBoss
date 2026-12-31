@@ -14,7 +14,7 @@
       margin: 0; padding: 16px; max-width: 520px; margin-inline: auto;
     }
     .tabs {
-      display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px;
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
       background: #1e1e1e; padding: 6px; border-radius: 12px; margin-bottom: 16px;
     }
     .tab {
@@ -42,7 +42,7 @@
     }
     .done { text-decoration: line-through; color: #777; }
     form { display: flex; gap: 8px; margin-top: 12px; }
-    input[type="text"], input[type="date"] {
+    input[type="text"] {
       flex: 1; padding: 11px; border-radius: 10px; border: none;
       background: #2c2c2c; color: #fff; font-size: 0.95rem;
     }
@@ -87,10 +87,6 @@
     .cal-day.selected-day .dot { background: #fff; }
     .dot.done-dot { background: #34c759; }
     .muted { color: #888; font-size: 0.9rem; padding: 8px 0; }
-    .group-title {
-      font-size: 0.85rem; color: #0a84ff; font-weight: 700;
-      margin: 14px 0 4px; text-transform: uppercase; letter-spacing: 0.03em;
-    }
   </style>
 </head>
 <body>
@@ -98,7 +94,6 @@
     <button class="tab active" onclick="switchView('home', this)">Home</button>
     <button class="tab" onclick="switchView('week', this)">Week</button>
     <button class="tab" onclick="switchView('month', this)">Month</button>
-    <button class="tab" onclick="switchView('total', this)">Total</button>
   </div>
 
   <!-- HOME VIEW -->
@@ -152,28 +147,6 @@
         <button type="submit">Add</button>
       </form>
       <button type="button" id="dayDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
-        Delete Selected
-      </button>
-    </div>
-  </div>
-
-  <!-- TOTAL VIEW -->
-  <div id="view-total" class="hidden">
-    <div class="card">
-      <h3 style="margin:0 0 8px;">Schedule Task</h3>
-      <form id="totalAddForm" style="flex-direction:column;">
-        <input type="date" id="totalDate" required />
-        <div style="display:flex;gap:8px;">
-          <input type="text" id="totalNewTask" placeholder="Task title..." required />
-          <button type="submit">Add</button>
-        </div>
-      </form>
-    </div>
-
-    <div class="card">
-      <h3 style="margin:0 0 8px;">All Scheduled Tasks</h3>
-      <div id="totalTaskList"></div>
-      <button type="button" id="totalDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
         Delete Selected
       </button>
     </div>
@@ -247,7 +220,6 @@
 
       document.getElementById("view-home").classList.toggle("hidden", view !== "home");
       document.getElementById("view-calendar").classList.toggle("hidden", view !== "week" && view !== "month");
-      document.getElementById("view-total").classList.toggle("hidden", view !== "total");
 
       refreshActiveView();
     }
@@ -255,10 +227,8 @@
     function refreshActiveView() {
       if (currentView === "home") {
         loadHome();
-      } else if (currentView === "week" || currentView === "month") {
-        loadCalendar();
       } else {
-        loadTotal();
+        loadCalendar();
       }
     }
 
@@ -267,7 +237,7 @@
       document.querySelectorAll(".task").forEach((el) => {
         el.classList.toggle("selected", Number(el.dataset.id) === selectedTaskId);
       });
-      ["deleteBtn", "dayDeleteBtn", "totalDeleteBtn"].forEach((btnId) => {
+      ["deleteBtn", "dayDeleteBtn"].forEach((btnId) => {
         const b = document.getElementById(btnId);
         if (b) b.disabled = selectedTaskId === null;
       });
@@ -329,7 +299,7 @@
       if (selectedTaskId !== null && ![...data.today_tasks, ...upData.upcoming_tasks].some((t) => t.id === selectedTaskId)) {
         selectedTaskId = null;
       }
-      ["deleteBtn", "dayDeleteBtn", "totalDeleteBtn"].forEach((id) => {
+      ["deleteBtn", "dayDeleteBtn"].forEach((id) => {
         const b = document.getElementById(id);
         if (b) b.disabled = selectedTaskId === null;
       });
@@ -412,27 +382,6 @@
       document.getElementById("dayDeleteBtn").disabled = selectedTaskId === null;
     }
 
-    async function loadTotal() {
-      document.getElementById("totalDate").value = selectedDateStr;
-      const res = await fetch("/api/calendar");
-      const data = await res.json();
-      const list = document.getElementById("totalTaskList");
-      list.innerHTML = data.tasks.length ? "" : `<div class="muted">No tasks scheduled yet.</div>`;
-
-      let lastDate = null;
-      data.tasks.forEach((t) => {
-        if (t.task_date !== lastDate) {
-          lastDate = t.task_date;
-          const h = document.createElement("div");
-          h.className = "group-title";
-          h.textContent = formatShortDate(t.task_date);
-          list.appendChild(h);
-        }
-        list.appendChild(makeTaskRow(t));
-      });
-      document.getElementById("totalDeleteBtn").disabled = selectedTaskId === null;
-    }
-
     document.getElementById("addForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const input = document.getElementById("newTask");
@@ -455,19 +404,6 @@
       });
       input.value = "";
       loadCalendar();
-    });
-
-    document.getElementById("totalAddForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const titleInput = document.getElementById("totalNewTask");
-      const dateInput = document.getElementById("totalDate");
-      await fetch("/api/tasks", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: titleInput.value, due_date: dateInput.value }),
-      });
-      titleInput.value = "";
-      loadTotal();
     });
 
     loadHome();
