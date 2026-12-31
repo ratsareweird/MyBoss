@@ -14,7 +14,7 @@
       margin: 0; padding: 16px; max-width: 520px; margin-inline: auto;
     }
     .tabs {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
       background: #1e1e1e; padding: 6px; border-radius: 12px; margin-bottom: 16px;
     }
     .tab {
@@ -92,7 +92,6 @@
 <body>
   <div class="tabs">
     <button class="tab active" onclick="switchView('home', this)">Home</button>
-    <button class="tab" onclick="switchView('week', this)">Week</button>
     <button class="tab" onclick="switchView('month', this)">Month</button>
   </div>
 
@@ -125,7 +124,7 @@
     <button class="push-btn" onclick="enablePush()">Enable Push Notifications</button>
   </div>
 
-  <!-- WEEK / MONTH CALENDAR VIEW -->
+  <!-- MONTH CALENDAR VIEW -->
   <div id="view-calendar" class="hidden">
     <div class="card">
       <div class="cal-header">
@@ -219,7 +218,7 @@
       btn.classList.add("active");
 
       document.getElementById("view-home").classList.toggle("hidden", view !== "home");
-      document.getElementById("view-calendar").classList.toggle("hidden", view !== "week" && view !== "month");
+      document.getElementById("view-calendar").classList.toggle("hidden", view !== "month");
 
       refreshActiveView();
     }
@@ -306,35 +305,21 @@
     }
 
     function shiftCalendar(dir) {
-      if (currentView === "week") {
-        calCursor.setDate(calCursor.getDate() + dir * 7);
-      } else {
-        calCursor.setMonth(calCursor.getMonth() + dir);
-      }
+      calCursor.setMonth(calCursor.getMonth() + dir);
       loadCalendar();
     }
 
     async function loadCalendar() {
       const todayIso = toISODate(new Date());
-      let start, end;
+      const firstOfMonth = new Date(calCursor.getFullYear(), calCursor.getMonth(), 1);
+      const lastOfMonth = new Date(calCursor.getFullYear(), calCursor.getMonth() + 1, 0);
+      const start = new Date(firstOfMonth);
+      start.setDate(start.getDate() - start.getDay());
+      const end = new Date(lastOfMonth);
+      end.setDate(end.getDate() + (6 - end.getDay()));
 
-      if (currentView === "week") {
-        start = new Date(calCursor);
-        start.setDate(start.getDate() - start.getDay());
-        end = new Date(start);
-        end.setDate(start.getDate() + 6);
-        document.getElementById("calTitle").textContent =
-          `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${end.toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
-      } else {
-        const firstOfMonth = new Date(calCursor.getFullYear(), calCursor.getMonth(), 1);
-        const lastOfMonth = new Date(calCursor.getFullYear(), calCursor.getMonth() + 1, 0);
-        start = new Date(firstOfMonth);
-        start.setDate(start.getDate() - start.getDay());
-        end = new Date(lastOfMonth);
-        end.setDate(end.getDate() + (6 - end.getDay()));
-        document.getElementById("calTitle").textContent =
-          calCursor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-      }
+      document.getElementById("calTitle").textContent =
+        calCursor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
       const res = await fetch(`/api/calendar?start=${toISODate(start)}&end=${toISODate(end)}`);
       const data = await res.json();
@@ -352,7 +337,7 @@
         const iso = toISODate(d);
         const cell = document.createElement("div");
         cell.className = "cal-day";
-        if (currentView === "month" && d.getMonth() !== calCursor.getMonth()) {
+        if (d.getMonth() !== calCursor.getMonth()) {
           cell.classList.add("other-month");
         }
         if (iso === todayIso) cell.classList.add("today");
