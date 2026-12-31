@@ -41,6 +41,12 @@
       font-size: 0.75rem; color: #aaa; background: #2c2c2c;
       padding: 3px 7px; border-radius: 6px; flex-shrink: 0;
     }
+    .collapse-btn {
+      background: #2c2c2c; color: #ccc; border: none; border-radius: 6px;
+      width: 26px; height: 26px; padding: 0; font-size: 0.85rem;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0; cursor: pointer;
+    }
     .move-btns { display: flex; gap: 4px; flex-shrink: 0; }
     .move-btn {
       background: #3a3a3c; color: #fff; border: none; border-radius: 6px;
@@ -76,11 +82,16 @@
       padding: 11px 14px; border-radius: 10px; border: none;
       background: #0a84ff; color: #fff; font-weight: 600; font-size: 0.95rem; cursor: pointer;
     }
-    .delete-btn {
-      width: 100%; margin-top: 10px; background: #ff453a; color: #fff;
-      font-weight: 600; transition: opacity 0.2s, background 0.2s;
+    .action-row {
+      display: flex; gap: 8px; margin-top: 10px;
     }
-    .delete-btn:disabled {
+    .edit-btn, .delete-btn {
+      flex: 1; color: #fff; font-weight: 600;
+      transition: opacity 0.2s, background 0.2s;
+    }
+    .edit-btn { background: #0a84ff; }
+    .delete-btn { background: #ff453a; }
+    .edit-btn:disabled, .delete-btn:disabled {
       background: #3a3a3c; color: #777; opacity: 0.7; cursor: not-allowed;
     }
     .push-btn { width: 100%; background: #2c2c2c; margin-top: 8px; }
@@ -137,17 +148,27 @@
         <input type="text" id="newTask" placeholder="Add a task for today..." required />
         <button type="submit">Add</button>
       </form>
-      <button type="button" id="deleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
-        Delete Selected
-      </button>
+      <div class="action-row">
+        <button type="button" id="editBtn" class="edit-btn" disabled onclick="editSelectedTask()">
+          Edit Selected
+        </button>
+        <button type="button" id="deleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
+          Delete Selected
+        </button>
+      </div>
     </div>
 
     <div class="card">
       <h3 style="margin:0 0 8px;">Upcoming This Week</h3>
       <div id="upcomingList"><div class="muted">Loading...</div></div>
-      <button type="button" id="upcomingDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
-        Delete Selected
-      </button>
+      <div class="action-row">
+        <button type="button" id="upcomingEditBtn" class="edit-btn" disabled onclick="editSelectedTask()">
+          Edit Selected
+        </button>
+        <button type="button" id="upcomingDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
+          Delete Selected
+        </button>
+      </div>
     </div>
 
     <button class="push-btn" onclick="enablePush()">Enable Push Notifications</button>
@@ -174,9 +195,14 @@
         <input type="text" id="dayNewTask" placeholder="Schedule a task for this day..." required />
         <button type="submit">Add</button>
       </form>
-      <button type="button" id="dayDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
-        Delete Selected
-      </button>
+      <div class="action-row">
+        <button type="button" id="dayEditBtn" class="edit-btn" disabled onclick="editSelectedTask()">
+          Edit Selected
+        </button>
+        <button type="button" id="dayDeleteBtn" class="delete-btn" disabled onclick="deleteSelectedTask()">
+          Delete Selected
+        </button>
+      </div>
     </div>
   </div>
 
@@ -187,6 +213,8 @@
     let calCursor = new Date();
     let selectedDateStr = toISODate(new Date());
     let cachedTasks = [];
+    let homeTasksById = {};
+    const collapsedSubtasks = new Set();
 
     function toISODate(d) {
       const y = d.getFullYear();
@@ -265,11 +293,48 @@
       refreshActiveView();
     }
 
-    function updateDeleteButtons() {
-      ["deleteBtn", "upcomingDeleteBtn", "dayDeleteBtn"].forEach((btnId) => {
+    function toggleCollapse(taskId) {
+      if (collapsedSubtasks.has(taskId)) {
+        collapsedSubtasks.delete(taskId);
+      } else {
+        collapsedSubtasks.add(taskId);
+      }
+      refreshActiveView();
+    }
+
+    function updateActionButtons() {
+      const disabled = selectedTaskId === null;
+      [
+        "editBtn", "deleteBtn",
+        "upcomingEditBtn", "upcomingDeleteBtn",
+        "dayEditBtn", "dayDeleteBtn",
+      ].forEach((btnId) => {
         const b = document.getElementById(btnId);
-        if (b) b.disabled = selectedTaskId === null;
+        if (b) b.disabled = disabled;
       });
+    }
+
+    async function editSelectedTask() {
+      if (selectedTaskId === null) return;
+      const task =
+        homeTasksById[selectedTaskId] ||
+        cachedTasks.find((t) => t.id === selectedTaskId);
+      const currentTitle = task ? task.title : "";
+      const nextTitle = prompt("Edit task:", currentTitle);
+      if (nextTitle === null) return;
+      const trimmed = nextTitle.trim();
+      if (!trimmed) return;
+
+      const res = await fetch("/api/tasks/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: selectedTaskId, title: trimmed }),
+      });
+      if (!res.ok) {
+        alert("Failed to edit task: " + (await res.text()));
+        return;
+      }
+      refreshActiveView();
     }
 
     async function moveTask(listTasks, index, dir) {
@@ -310,6 +375,7 @@
     }
 
     async function addSubtask(taskId, title) {
+      collapsedSubtasks.delete(taskId);
       await fetch("/api/subtasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -343,6 +409,7 @@
       const isSelected = t.id === selectedTaskId;
       const subs = t.subtasks || [];
       const subDone = subs.filter((s) => s.done).length;
+      const isCollapsed = collapsedSubtasks.has(t.id);
       const subBadge = subs.length > 0 ? `<span class="sub-badge">${subDone}/${subs.length}</span>` : "";
 
       const row = document.createElement("div");
@@ -354,6 +421,19 @@
         ${subBadge}
         ${showDate ? `<span class="date-badge">${formatShortDate(t.task_date)}</span>` : ""}
       `;
+
+      if (subs.length > 0) {
+        const colBtn = document.createElement("button");
+        colBtn.type = "button";
+        colBtn.className = "collapse-btn";
+        colBtn.title = isCollapsed ? "Expand subtasks" : "Collapse subtasks";
+        colBtn.textContent = isCollapsed ? "▸" : "▾";
+        colBtn.onclick = (e) => {
+          e.stopPropagation();
+          toggleCollapse(t.id);
+        };
+        row.appendChild(colBtn);
+      }
 
       if (isSelected && listTasks.length > 1) {
         const moveWrap = document.createElement("div");
@@ -387,7 +467,7 @@
       row.addEventListener("click", () => selectTask(t.id));
       block.appendChild(row);
 
-      if (subs.length > 0) {
+      if (subs.length > 0 && !isCollapsed) {
         const subWrap = document.createElement("div");
         subWrap.className = "subtasks";
         subs.forEach((s) => {
@@ -430,11 +510,16 @@
       const data = await todayRes.json();
       const upData = await upRes.json();
 
+      homeTasksById = {};
+      [...data.today_tasks, ...upData.upcoming_tasks].forEach((t) => {
+        homeTasksById[t.id] = t;
+      });
+
       document.getElementById("pct").textContent = `${data.week_pct}%`;
       document.getElementById("counts").textContent = `${data.week_completed} / ${data.week_total} tasks`;
       document.getElementById("barFill").style.width = `${data.week_pct}%`;
 
-      if (selectedTaskId !== null && ![...data.today_tasks, ...upData.upcoming_tasks].some((t) => t.id === selectedTaskId)) {
+      if (selectedTaskId !== null && !homeTasksById[selectedTaskId]) {
         selectedTaskId = null;
       }
 
@@ -446,7 +531,7 @@
       upList.innerHTML = upData.upcoming_tasks.length ? "" : `<div class="muted">Nothing scheduled for the next 7 days.</div>`;
       upData.upcoming_tasks.forEach((t, i) => upList.appendChild(makeTaskRow(t, i, upData.upcoming_tasks, true)));
 
-      updateDeleteButtons();
+      updateActionButtons();
     }
 
     function shiftCalendar(dir) {
@@ -509,7 +594,7 @@
       const dayTasks = cachedTasks.filter((t) => t.task_date === selectedDateStr);
       list.innerHTML = dayTasks.length ? "" : `<div class="muted">No tasks scheduled for this day.</div>`;
       dayTasks.forEach((t, i) => list.appendChild(makeTaskRow(t, i, dayTasks)));
-      updateDeleteButtons();
+      updateActionButtons();
     }
 
     document.getElementById("addForm").addEventListener("submit", async (e) => {

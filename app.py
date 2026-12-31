@@ -414,6 +414,25 @@ def cron_daily():
     return jsonify({"ok": True})
 
 
+@app.route("/api/tasks/edit", methods=["POST"])
+def edit_task():
+    data = request.get_json() or {}
+    task_id = data.get("id")
+    title = (data.get("title") or "").strip()
+    if not task_id or not title:
+        return jsonify({"error": "Missing task id or title"}), 400
+
+    conn = get_db()
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE tasks SET title = %s WHERE id = %s",
+            (title, task_id),
+        )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
 if __name__ == "__main__":
     init_db()
     app.run(debug=True)
