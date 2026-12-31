@@ -30,7 +30,8 @@ def init_db():
                 title TEXT NOT NULL,
                 task_date DATE NOT NULL DEFAULT CURRENT_DATE,
                 week_key TEXT NOT NULL,
-                done BOOLEAN NOT NULL DEFAULT FALSE
+                done BOOLEAN NOT NULL DEFAULT FALSE,
+                position INTEGER NOT NULL DEFAULT 0
             );
             """
         )
@@ -57,7 +58,6 @@ def init_db():
 
 
 def attach_subtasks(cur, tasks):
-    """Fetch and attach subtasks list to each task dict."""
     if not tasks:
         return tasks
     task_ids = [t["id"] for t in tasks]
@@ -79,7 +79,6 @@ def attach_subtasks(cur, tasks):
 
 
 def sync_parent_done(cur, task_id):
-    """Auto-check parent task iff it has subtasks and all of them are done."""
     cur.execute(
         """
         SELECT COUNT(*) AS total,
@@ -168,10 +167,10 @@ def get_tasks():
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             """
-            SELECT id, title, task_date::text AS task_date, done
+            SELECT id, title, task_date::text AS task_date, done, position
             FROM tasks
             WHERE task_date = %s
-            ORDER BY id ASC
+            ORDER BY position ASC, id ASC
             """,
             (today,),
         )
@@ -218,9 +217,36 @@ def add_task():
     conn = get_db()
     with conn.cursor() as cur:
         cur.execute(
-            "INSERT INTO tasks (title, task_date, week_key, done) VALUES (%s, %s, %s, FALSE)",
-            (title, task_date, week_key),
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE task_date = %s",
+            (task_date,),
         )
+        next_pos = cur.fetchone()[0]
+        cur.execute(
+            """
+            INSERT INTO tasks (title, task_date, week_key, done, position)
+            VALUES (%s, %s, %s, FALSE, %s)
+            """,
+            (title, task_date, week_key, next_pos),
+        )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/tasks/reorder", methods=["POST"])
+def reorder_tasks():
+    data = request.get_json() or {}
+    ordered_ids = data.get("ordered_ids") or []
+    if not ordered_ids:
+        return jsonify({"error": "Missing ordered_ids"}), 400
+
+    conn = get_db()
+    with conn.cursor() as cur:
+        for idx, tid in enumerate(ordered_ids):
+            cur.execute(
+                "UPDATE tasks SET position = %s WHERE id = %s",
+                (idx, tid),
+            )
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
@@ -240,7 +266,6 @@ def toggle_task():
             (task_id,),
         )
         row = cur.fetchone()
-        # Keep subtasks in sync when manually toggling parent task
         if row is not None:
             cur.execute(
                 "UPDATE subtasks SET done = %s WHERE task_id = %s",
@@ -280,7 +305,6 @@ def add_subtask():
             "INSERT INTO subtasks (task_id, title, done) VALUES (%s, %s, FALSE)",
             (task_id, title),
         )
-        # Adding an unfinished subtask unchecks the parent task
         sync_parent_done(cur, task_id)
     conn.commit()
     conn.close()
@@ -339,19 +363,19 @@ def get_calendar():
         if start_str and end_str:
             cur.execute(
                 """
-                SELECT id, title, task_date::text AS task_date, done
+                SELECT id, title, task_date::text AS task_date, done, position
                 FROM tasks
                 WHERE task_date BETWEEN %s AND %s
-                ORDER BY task_date ASC, id ASC
+                ORDER BY task_date ASC, position ASC, id ASC
                 """,
                 (start_str, end_str),
             )
         else:
             cur.execute(
                 """
-                SELECT id, title, task_date::text AS task_date, done
+                SELECT id, title, task_date::text AS task_date, done, position
                 FROM tasks
-                ORDER BY task_date ASC, id ASC
+                ORDER BY task_date ASC, position ASC, id ASC
                 """
             )
         rows = attach_subtasks(cur, cur.fetchall())
@@ -368,10 +392,10 @@ def get_upcoming():
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute(
             """
-            SELECT id, title, task_date::text AS task_date, done
+            SELECT id, title, task_date::text AS task_date, done, position
             FROM tasks
             WHERE task_date BETWEEN %s AND %s
-            ORDER BY task_date ASC, id ASC
+            ORDER BY task_date ASC, position ASC, id ASC
             """,
             (tomorrow, week_out),
         )

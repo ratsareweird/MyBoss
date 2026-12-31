@@ -30,7 +30,7 @@
     .task-block { border-bottom: 1px solid #2c2c2c; padding: 4px 0; }
     .task-block:last-child { border-bottom: none; }
     .task {
-      display: flex; align-items: center; gap: 12px;
+      display: flex; align-items: center; gap: 10px;
       padding: 10px 8px; font-size: 1rem;
       cursor: pointer; border-radius: 8px;
     }
@@ -41,6 +41,13 @@
       font-size: 0.75rem; color: #aaa; background: #2c2c2c;
       padding: 3px 7px; border-radius: 6px; flex-shrink: 0;
     }
+    .move-btns { display: flex; gap: 4px; flex-shrink: 0; }
+    .move-btn {
+      background: #3a3a3c; color: #fff; border: none; border-radius: 6px;
+      width: 28px; height: 28px; padding: 0; font-size: 0.95rem;
+      display: flex; align-items: center; justify-content: center; cursor: pointer;
+    }
+    .move-btn:disabled { opacity: 0.3; cursor: not-allowed; }
     .done { text-decoration: line-through; color: #777; }
     .subtasks { margin: 2px 0 8px 34px; display: flex; flex-direction: column; gap: 6px; }
     .subtask-row {
@@ -265,6 +272,23 @@
       });
     }
 
+    async function moveTask(listTasks, index, dir) {
+      const targetIndex = index + dir;
+      if (targetIndex < 0 || targetIndex >= listTasks.length) return;
+
+      const ids = listTasks.map((t) => t.id);
+      const tmp = ids[index];
+      ids[index] = ids[targetIndex];
+      ids[targetIndex] = tmp;
+
+      await fetch("/api/tasks/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ordered_ids: ids }),
+      });
+      refreshActiveView();
+    }
+
     async function deleteSelectedTask() {
       if (selectedTaskId === null) return;
       await fetch("/api/tasks/delete", {
@@ -312,7 +336,7 @@
       refreshActiveView();
     }
 
-    function makeTaskRow(t, showDate = false) {
+    function makeTaskRow(t, index, listTasks, showDate = false) {
       const block = document.createElement("div");
       block.className = "task-block";
 
@@ -330,6 +354,36 @@
         ${subBadge}
         ${showDate ? `<span class="date-badge">${formatShortDate(t.task_date)}</span>` : ""}
       `;
+
+      if (isSelected && listTasks.length > 1) {
+        const moveWrap = document.createElement("div");
+        moveWrap.className = "move-btns";
+
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = "move-btn";
+        upBtn.textContent = "↑";
+        upBtn.disabled = index === 0;
+        upBtn.onclick = (e) => {
+          e.stopPropagation();
+          moveTask(listTasks, index, -1);
+        };
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = "move-btn";
+        downBtn.textContent = "↓";
+        downBtn.disabled = index === listTasks.length - 1;
+        downBtn.onclick = (e) => {
+          e.stopPropagation();
+          moveTask(listTasks, index, 1);
+        };
+
+        moveWrap.appendChild(upBtn);
+        moveWrap.appendChild(downBtn);
+        row.appendChild(moveWrap);
+      }
+
       row.addEventListener("click", () => selectTask(t.id));
       block.appendChild(row);
 
@@ -386,11 +440,11 @@
 
       const list = document.getElementById("taskList");
       list.innerHTML = data.today_tasks.length ? "" : `<div class="muted">No tasks for today.</div>`;
-      data.today_tasks.forEach((t) => list.appendChild(makeTaskRow(t)));
+      data.today_tasks.forEach((t, i) => list.appendChild(makeTaskRow(t, i, data.today_tasks)));
 
       const upList = document.getElementById("upcomingList");
       upList.innerHTML = upData.upcoming_tasks.length ? "" : `<div class="muted">Nothing scheduled for the next 7 days.</div>`;
-      upData.upcoming_tasks.forEach((t) => upList.appendChild(makeTaskRow(t, true)));
+      upData.upcoming_tasks.forEach((t, i) => upList.appendChild(makeTaskRow(t, i, upData.upcoming_tasks, true)));
 
       updateDeleteButtons();
     }
@@ -454,7 +508,7 @@
       const list = document.getElementById("dayTaskList");
       const dayTasks = cachedTasks.filter((t) => t.task_date === selectedDateStr);
       list.innerHTML = dayTasks.length ? "" : `<div class="muted">No tasks scheduled for this day.</div>`;
-      dayTasks.forEach((t) => list.appendChild(makeTaskRow(t)));
+      dayTasks.forEach((t, i) => list.appendChild(makeTaskRow(t, i, dayTasks)));
       updateDeleteButtons();
     }
 
