@@ -37,6 +37,11 @@
     .task.selected { background: #2c2c2c; }
     .task input[type="checkbox"] { width: 22px; height: 22px; accent-color: #34c759; flex-shrink: 0; }
     .task span.title { flex: 1; }
+    .item-num {
+      color: #888; font-size: 0.9rem; font-weight: 600;
+      font-variant-numeric: tabular-nums; flex: none; min-width: 1.25em;
+    }
+    .subtask-row .item-num { font-size: 0.85rem; }
     .date-badge, .sub-badge {
       font-size: 0.75rem; color: #aaa; background: #2c2c2c;
       padding: 3px 7px; border-radius: 6px; flex-shrink: 0;
@@ -60,7 +65,7 @@
       display: flex; align-items: center; gap: 10px; font-size: 0.92rem; color: #ddd;
     }
     .subtask-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: #34c759; flex-shrink: 0; }
-    .subtask-row span { flex: 1; }
+    .subtask-row span.sub-title { flex: 1; }
     .sub-del {
       background: transparent; color: #888; border: none; padding: 2px 6px;
       font-size: 1.1rem; line-height: 1; cursor: pointer;
@@ -417,6 +422,7 @@
       row.dataset.id = t.id;
       row.innerHTML = `
         <input type="checkbox" ${t.done ? "checked" : ""} onclick="event.stopPropagation()" onchange="toggleTask(${t.id})" />
+        <span class="item-num">${index + 1}.</span>
         <span class="title ${t.done ? "done" : ""}">${t.title}</span>
         ${subBadge}
         ${showDate ? `<span class="date-badge">${formatShortDate(t.task_date)}</span>` : ""}
@@ -470,12 +476,13 @@
       if (subs.length > 0 && !isCollapsed) {
         const subWrap = document.createElement("div");
         subWrap.className = "subtasks";
-        subs.forEach((s) => {
+        subs.forEach((s, sIdx) => {
           const sRow = document.createElement("div");
           sRow.className = "subtask-row";
           sRow.innerHTML = `
             <input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleSubtask(${s.id})" />
-            <span class="${s.done ? "done" : ""}">${s.title}</span>
+            <span class="item-num">${sIdx + 1}.</span>
+            <span class="sub-title ${s.done ? "done" : ""}">${s.title}</span>
             <button type="button" class="sub-del" title="Remove subtask" onclick="deleteSubtask(${s.id})">×</button>
           `;
           subWrap.appendChild(sRow);
