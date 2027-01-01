@@ -503,10 +503,20 @@
     }
 
     async function loadHome() {
+      const todayIso = toISODate(new Date());
       const [todayRes, upRes] = await Promise.all([
-        fetch("/api/tasks"),
-        fetch("/api/tasks/upcoming"),
+        fetch(`/api/tasks?today=${encodeURIComponent(todayIso)}`),
+        fetch(`/api/tasks/upcoming?today=${encodeURIComponent(todayIso)}`),
       ]);
+      if (todayRes.status === 401 || upRes.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      if (!todayRes.ok || !upRes.ok) {
+        document.getElementById("taskList").innerHTML = `<div class="muted">Failed to load tasks.</div>`;
+        document.getElementById("upcomingList").innerHTML = `<div class="muted">Failed to load upcoming tasks.</div>`;
+        return;
+      }
       const data = await todayRes.json();
       const upData = await upRes.json();
 
@@ -552,6 +562,14 @@
         calCursor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
       const res = await fetch(`/api/calendar?start=${toISODate(start)}&end=${toISODate(end)}`);
+      if (res.status === 401) {
+        window.location.href = "/login";
+        return;
+      }
+      if (!res.ok) {
+        document.getElementById("dayTaskList").innerHTML = `<div class="muted">Failed to load calendar.</div>`;
+        return;
+      }
       const data = await res.json();
       cachedTasks = data.tasks;
 

@@ -246,11 +246,21 @@ def subscribe():
     return jsonify({"ok": True})
 
 
+def get_client_today():
+    today_str = request.args.get("today")
+    if today_str:
+        try:
+            return date.fromisoformat(today_str)
+        except ValueError:
+            pass
+    return date.today()
+
+
 @app.route("/api/tasks", methods=["GET"])
 def get_tasks():
-    today = date.today()
-    iso_year, iso_week, _ = today.isocalendar()
-    current_week_key = f"{iso_year}-W{iso_week:02d}"
+    today = get_client_today()
+    week_start = today - timedelta(days=today.weekday())
+    week_end = week_start + timedelta(days=6)
 
     conn = get_db()
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
@@ -270,9 +280,9 @@ def get_tasks():
             SELECT COUNT(*) AS total,
                    COUNT(*) FILTER (WHERE done) AS completed
             FROM tasks
-            WHERE week_key = %s
+            WHERE task_date BETWEEN %s AND %s
             """,
-            (current_week_key,),
+            (week_start, week_end),
         )
         stats = cur.fetchone()
     conn.close()
@@ -474,8 +484,9 @@ def get_calendar():
 
 @app.route("/api/tasks/upcoming", methods=["GET"])
 def get_upcoming():
-    tomorrow = date.today() + timedelta(days=1)
-    week_out = date.today() + timedelta(days=7)
+    today = get_client_today()
+    tomorrow = today + timedelta(days=1)
+    week_out = today + timedelta(days=7)
 
     conn = get_db()
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
