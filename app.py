@@ -1,14 +1,23 @@
+import hmac
 import json
 import os
 from datetime import date, timedelta
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from pywebpush import WebPushException, webpush
 
 app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "dev-fallback-change-me")
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SECURE=True,      # Only sent over HTTPS
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=365),
+)
 
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
 DATABASE_URL = os.environ.get("DATABASE_URL")
 VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "")
 VAPID_PRIVATE_KEY = os.environ.get("VAPID_PRIVATE_KEY", "")
@@ -128,6 +137,86 @@ def send_push_to_all(title: str, body: str):
                         )
     conn.commit()
     conn.close()
+
+
+PUBLIC_PATHS = {"/login", "/manifest.json", "/sw.js", "/api/cron/daily"}
+
+
+@app.before_request
+def require_login():
+    if request.path in PUBLIC_PATHS or request.path.startswith("/static/"):
+        return None
+    if not APP_PASSWORD:
+        return None
+    if session.get("authenticated"):
+        return None
+
+    # API calls get a 401; browser/PWA page loads get sent to /login
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Unauthorized"}), 401
+    return redirect(url_for("login"))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = ""
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        if APP_PASSWORD and hmac.compare_digest(
+            password.encode("utf-8"), APP_PASSWORD.encode("utf-8")
+        ):
+            session.permanent = True
+            session["authenticated"] = True
+            return redirect(url_for("index"))
+        error = "Incorrect password."
+
+    return f"""
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+      <meta name="apple-mobile-web-app-capable" content="yes" />
+      <title>Sign In</title>
+      <style>
+        body {{
+          font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+          background: #111; color: #f5f5f5;
+          display: flex; align-items: center; justify-content: center;
+          min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box;
+        }}
+        form {{
+          background: #1e1e1e; padding: 24px; border-radius: 14px;
+          width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 12px;
+        }}
+        h2 {{ margin: 0 0 4px; font-size: 1.4rem; }}
+        input {{
+          padding: 12px; border-radius: 10px; border: none;
+          background: #2c2c2c; color: #fff; font-size: 1rem;
+        }}
+        button {{
+          padding: 12px; border-radius: 10px; border: none;
+          background: #0a84ff; color: #fff; font-weight: 600; font-size: 1rem; cursor: pointer;
+        }}
+        .err {{ color: #ff453a; font-size: 0.9rem; }}
+      </style>
+    </head>
+    <body>
+      <form method="POST">
+        <h2>Tasks</h2>
+        {f'<div class="err">{error}</div>' if error else ''}
+        <input type="password" name="password" placeholder="Password" autofocus required />
+        <button type="submit">Unlock</button>
+      </form>
+    </body>
+    </html>
+    """
+
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
 
 
 @app.route("/")
