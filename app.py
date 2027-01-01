@@ -394,7 +394,7 @@ def login():
     <html lang="en">
     <head>
       <meta charset="UTF-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+      <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
       <meta name="apple-mobile-web-app-capable" content="yes" />
       <title>Sign In</title>
       <style>
@@ -403,6 +403,7 @@ def login():
           background: #111; color: #f5f5f5;
           display: flex; align-items: center; justify-content: center;
           min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box;
+          touch-action: manipulation;
         }}
         .card {{
           background: #1e1e1e; padding: 28px 24px; border-radius: 16px;
