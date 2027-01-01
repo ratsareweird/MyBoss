@@ -60,17 +60,25 @@
     }
     .move-btn:disabled { opacity: 0.3; cursor: not-allowed; }
     .done { text-decoration: line-through; color: #777; }
-    .subtasks { margin: 2px 0 8px 34px; display: flex; flex-direction: column; gap: 6px; }
-    .subtask-row {
-      display: flex; align-items: center; gap: 10px; font-size: 0.92rem; color: #ddd;
+    .subtasks {
+      margin: 4px 0 6px 18px; padding-left: 10px;
+      border-left: 1.5px solid #303033;
+      display: flex; flex-direction: column; gap: 4px;
     }
+    .subtask-block { display: flex; flex-direction: column; }
+    .subtask-row {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 0.92rem; color: #ddd;
+      padding: 6px 8px; border-radius: 8px; cursor: pointer;
+    }
+    .subtask-row.selected { background: #2c2c2c; }
     .subtask-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: #34c759; flex-shrink: 0; }
     .subtask-row span.sub-title { flex: 1; }
     .sub-del {
       background: transparent; color: #888; border: none; padding: 2px 6px;
-      font-size: 1.1rem; line-height: 1; cursor: pointer;
+      font-size: 1.1rem; line-height: 1; cursor: pointer; flex-shrink: 0;
     }
-    .sub-form { display: flex; gap: 6px; margin: 6px 0 8px 34px; }
+    .sub-form { display: flex; gap: 6px; margin: 6px 0 8px 28px; }
     .sub-form input[type="text"] {
       flex: 1; padding: 8px 10px; border-radius: 8px; border: none;
       background: #2c2c2c; color: #fff; font-size: 0.88rem;
@@ -225,12 +233,24 @@
   <script>
     const VAPID_PUBLIC_KEY = "{{ vapid_public_key }}";
     let currentView = "home";
-    let selectedTaskId = null;
+    let selectedItem = null; // { type: "task" | "subtask", id: number }
     let calCursor = new Date();
     let selectedDateStr = toISODate(new Date());
     let cachedTasks = [];
     let homeTasksById = {};
+    let subtasksById = {};
     const collapsedSubtasks = new Set();
+
+    function indexSubtasks(tasks) {
+      subtasksById = {};
+      function walk(subs) {
+        (subs || []).forEach((s) => {
+          subtasksById[s.id] = s;
+          if (s.subtasks && s.subtasks.length) walk(s.subtasks);
+        });
+      }
+      (tasks || []).forEach((t) => walk(t.subtasks));
+    }
 
     function toISODate(d) {
       const y = d.getFullYear();
@@ -286,7 +306,7 @@
 
     function switchView(view, btn) {
       currentView = view;
-      selectedTaskId = null;
+      selectedItem = null;
       document.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
       btn.classList.add("active");
 
@@ -304,22 +324,26 @@
       }
     }
 
-    function selectTask(id) {
-      selectedTaskId = selectedTaskId === id ? null : id;
+    function selectItem(type, id) {
+      if (selectedItem && selectedItem.type === type && selectedItem.id === id) {
+        selectedItem = null;
+      } else {
+        selectedItem = { type, id };
+      }
       refreshActiveView();
     }
 
-    function toggleCollapse(taskId) {
-      if (collapsedSubtasks.has(taskId)) {
-        collapsedSubtasks.delete(taskId);
+    function toggleCollapse(key) {
+      if (collapsedSubtasks.has(key)) {
+        collapsedSubtasks.delete(key);
       } else {
-        collapsedSubtasks.add(taskId);
+        collapsedSubtasks.add(key);
       }
       refreshActiveView();
     }
 
     function updateActionButtons() {
-      const disabled = selectedTaskId === null;
+      const disabled = selectedItem === null;
       [
         "editBtn", "deleteBtn",
         "upcomingEditBtn", "upcomingDeleteBtn",
@@ -331,23 +355,25 @@
     }
 
     async function editSelectedTask() {
-      if (selectedTaskId === null) return;
-      const task =
-        homeTasksById[selectedTaskId] ||
-        cachedTasks.find((t) => t.id === selectedTaskId);
-      const currentTitle = task ? task.title : "";
-      const nextTitle = prompt("Edit task:", currentTitle);
+      if (selectedItem === null) return;
+      const isSub = selectedItem.type === "subtask";
+      const item = isSub
+        ? subtasksById[selectedItem.id]
+        : (homeTasksById[selectedItem.id] || cachedTasks.find((t) => t.id === selectedItem.id));
+      const currentTitle = item ? item.title : "";
+      const nextTitle = prompt(isSub ? "Edit subtask:" : "Edit task:", currentTitle);
       if (nextTitle === null) return;
       const trimmed = nextTitle.trim();
       if (!trimmed) return;
 
-      const res = await fetch("/api/tasks/edit", {
+      const endpoint = isSub ? "/api/subtasks/edit" : "/api/tasks/edit";
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: selectedTaskId, title: trimmed }),
+        body: JSON.stringify({ id: selectedItem.id, title: trimmed }),
       });
       if (!res.ok) {
-        alert("Failed to edit task: " + (await res.text()));
+        alert("Failed to edit: " + (await res.text()));
         return;
       }
       refreshActiveView();
@@ -370,14 +396,32 @@
       refreshActiveView();
     }
 
-    async function deleteSelectedTask() {
-      if (selectedTaskId === null) return;
-      await fetch("/api/tasks/delete", {
+    async function moveSubtask(listSubs, index, dir) {
+      const targetIndex = index + dir;
+      if (targetIndex < 0 || targetIndex >= listSubs.length) return;
+
+      const ids = listSubs.map((s) => s.id);
+      const tmp = ids[index];
+      ids[index] = ids[targetIndex];
+      ids[targetIndex] = tmp;
+
+      await fetch("/api/subtasks/reorder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: selectedTaskId }),
+        body: JSON.stringify({ ordered_ids: ids }),
       });
-      selectedTaskId = null;
+      refreshActiveView();
+    }
+
+    async function deleteSelectedTask() {
+      if (selectedItem === null) return;
+      const endpoint = selectedItem.type === "subtask" ? "/api/subtasks/delete" : "/api/tasks/delete";
+      await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: selectedItem.id }),
+      });
+      selectedItem = null;
       refreshActiveView();
     }
 
@@ -390,12 +434,13 @@
       refreshActiveView();
     }
 
-    async function addSubtask(taskId, title) {
-      collapsedSubtasks.delete(taskId);
+    async function addSubtask(taskId, title, parentId = null) {
+      const collapseKey = parentId !== null ? `s:${parentId}` : `t:${taskId}`;
+      collapsedSubtasks.delete(collapseKey);
       await fetch("/api/subtasks", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ task_id: taskId, title }),
+        body: JSON.stringify({ task_id: taskId, parent_id: parentId, title }),
       });
       refreshActiveView();
     }
@@ -410,6 +455,9 @@
     }
 
     async function deleteSubtask(subId) {
+      if (selectedItem && selectedItem.type === "subtask" && selectedItem.id === subId) {
+        selectedItem = null;
+      }
       await fetch("/api/subtasks/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -418,14 +466,128 @@
       refreshActiveView();
     }
 
+    function buildMoveButtons(onMove, index, total) {
+      const moveWrap = document.createElement("div");
+      moveWrap.className = "move-btns";
+
+      const upBtn = document.createElement("button");
+      upBtn.type = "button";
+      upBtn.className = "move-btn";
+      upBtn.textContent = "↑";
+      upBtn.disabled = index === 0;
+      upBtn.onclick = (e) => {
+        e.stopPropagation();
+        onMove(-1);
+      };
+
+      const downBtn = document.createElement("button");
+      downBtn.type = "button";
+      downBtn.className = "move-btn";
+      downBtn.textContent = "↓";
+      downBtn.disabled = index === total - 1;
+      downBtn.onclick = (e) => {
+        e.stopPropagation();
+        onMove(1);
+      };
+
+      moveWrap.appendChild(upBtn);
+      moveWrap.appendChild(downBtn);
+      return moveWrap;
+    }
+
+    function makeSubtaskBlock(s, sIdx, siblingList) {
+      const sBlock = document.createElement("div");
+      sBlock.className = "subtask-block";
+
+      const isSelected = selectedItem && selectedItem.type === "subtask" && selectedItem.id === s.id;
+      const children = s.subtasks || [];
+      const childDone = children.filter((c) => c.done).length;
+      const collapseKey = `s:${s.id}`;
+      const isCollapsed = collapsedSubtasks.has(collapseKey);
+      const subBadge = children.length > 0 ? `<span class="sub-badge">${childDone}/${children.length}</span>` : "";
+
+      const sRow = document.createElement("div");
+      sRow.className = "subtask-row" + (isSelected ? " selected" : "");
+      sRow.innerHTML = `
+        <input type="checkbox" ${s.done ? "checked" : ""} onclick="event.stopPropagation()" onchange="toggleSubtask(${s.id})" />
+        <span class="item-num">${sIdx + 1}.</span>
+        <span class="sub-title ${s.done ? "done" : ""}">${s.title}</span>
+        ${subBadge}
+      `;
+
+      if (children.length > 0) {
+        const colBtn = document.createElement("button");
+        colBtn.type = "button";
+        colBtn.className = "collapse-btn";
+        colBtn.title = isCollapsed ? "Expand subtasks" : "Collapse subtasks";
+        colBtn.textContent = isCollapsed ? "▸" : "▾";
+        colBtn.onclick = (e) => {
+          e.stopPropagation();
+          toggleCollapse(collapseKey);
+        };
+        sRow.appendChild(colBtn);
+      }
+
+      if (isSelected && siblingList.length > 1) {
+        sRow.appendChild(
+          buildMoveButtons((dir) => moveSubtask(siblingList, sIdx, dir), sIdx, siblingList.length)
+        );
+      }
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "sub-del";
+      delBtn.title = "Remove subtask";
+      delBtn.textContent = "×";
+      delBtn.onclick = (e) => {
+        e.stopPropagation();
+        deleteSubtask(s.id);
+      };
+      sRow.appendChild(delBtn);
+
+      sRow.addEventListener("click", (e) => {
+        e.stopPropagation();
+        selectItem("subtask", s.id);
+      });
+      sBlock.appendChild(sRow);
+
+      if (children.length > 0 && !isCollapsed) {
+        const childWrap = document.createElement("div");
+        childWrap.className = "subtasks";
+        children.forEach((child, cIdx) => {
+          childWrap.appendChild(makeSubtaskBlock(child, cIdx, children));
+        });
+        sBlock.appendChild(childWrap);
+      }
+
+      if (isSelected) {
+        const subForm = document.createElement("form");
+        subForm.className = "sub-form";
+        subForm.innerHTML = `
+          <input type="text" placeholder="Add a subtask..." required />
+          <button type="submit">+ Sub</button>
+        `;
+        subForm.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const input = subForm.querySelector("input");
+          if (!input.value.trim()) return;
+          await addSubtask(s.task_id, input.value.trim(), s.id);
+        });
+        sBlock.appendChild(subForm);
+      }
+
+      return sBlock;
+    }
+
     function makeTaskRow(t, index, listTasks, showDate = false) {
       const block = document.createElement("div");
       block.className = "task-block";
 
-      const isSelected = t.id === selectedTaskId;
+      const isSelected = selectedItem && selectedItem.type === "task" && selectedItem.id === t.id;
       const subs = t.subtasks || [];
       const subDone = subs.filter((s) => s.done).length;
-      const isCollapsed = collapsedSubtasks.has(t.id);
+      const collapseKey = `t:${t.id}`;
+      const isCollapsed = collapsedSubtasks.has(collapseKey);
       const subBadge = subs.length > 0 ? `<span class="sub-badge">${subDone}/${subs.length}</span>` : "";
 
       const row = document.createElement("div");
@@ -447,56 +609,25 @@
         colBtn.textContent = isCollapsed ? "▸" : "▾";
         colBtn.onclick = (e) => {
           e.stopPropagation();
-          toggleCollapse(t.id);
+          toggleCollapse(collapseKey);
         };
         row.appendChild(colBtn);
       }
 
       if (isSelected && listTasks.length > 1) {
-        const moveWrap = document.createElement("div");
-        moveWrap.className = "move-btns";
-
-        const upBtn = document.createElement("button");
-        upBtn.type = "button";
-        upBtn.className = "move-btn";
-        upBtn.textContent = "↑";
-        upBtn.disabled = index === 0;
-        upBtn.onclick = (e) => {
-          e.stopPropagation();
-          moveTask(listTasks, index, -1);
-        };
-
-        const downBtn = document.createElement("button");
-        downBtn.type = "button";
-        downBtn.className = "move-btn";
-        downBtn.textContent = "↓";
-        downBtn.disabled = index === listTasks.length - 1;
-        downBtn.onclick = (e) => {
-          e.stopPropagation();
-          moveTask(listTasks, index, 1);
-        };
-
-        moveWrap.appendChild(upBtn);
-        moveWrap.appendChild(downBtn);
-        row.appendChild(moveWrap);
+        row.appendChild(
+          buildMoveButtons((dir) => moveTask(listTasks, index, dir), index, listTasks.length)
+        );
       }
 
-      row.addEventListener("click", () => selectTask(t.id));
+      row.addEventListener("click", () => selectItem("task", t.id));
       block.appendChild(row);
 
       if (subs.length > 0 && !isCollapsed) {
         const subWrap = document.createElement("div");
         subWrap.className = "subtasks";
         subs.forEach((s, sIdx) => {
-          const sRow = document.createElement("div");
-          sRow.className = "subtask-row";
-          sRow.innerHTML = `
-            <input type="checkbox" ${s.done ? "checked" : ""} onchange="toggleSubtask(${s.id})" />
-            <span class="item-num">${sIdx + 1}.</span>
-            <span class="sub-title ${s.done ? "done" : ""}">${s.title}</span>
-            <button type="button" class="sub-del" title="Remove subtask" onclick="deleteSubtask(${s.id})">×</button>
-          `;
-          subWrap.appendChild(sRow);
+          subWrap.appendChild(makeSubtaskBlock(s, sIdx, subs));
         });
         block.appendChild(subWrap);
       }
@@ -512,7 +643,7 @@
           e.preventDefault();
           const input = subForm.querySelector("input");
           if (!input.value.trim()) return;
-          await addSubtask(t.id, input.value.trim());
+          await addSubtask(t.id, input.value.trim(), null);
         });
         block.appendChild(subForm);
       }
@@ -539,16 +670,21 @@
       const upData = await upRes.json();
 
       homeTasksById = {};
-      [...data.today_tasks, ...upData.upcoming_tasks].forEach((t) => {
+      const allHomeTasks = [...data.today_tasks, ...upData.upcoming_tasks];
+      allHomeTasks.forEach((t) => {
         homeTasksById[t.id] = t;
       });
+      indexSubtasks(allHomeTasks);
 
       document.getElementById("pct").textContent = `${data.week_pct}%`;
       document.getElementById("counts").textContent = `${data.week_completed} / ${data.week_total} tasks`;
       document.getElementById("barFill").style.width = `${data.week_pct}%`;
 
-      if (selectedTaskId !== null && !homeTasksById[selectedTaskId]) {
-        selectedTaskId = null;
+      if (selectedItem) {
+        const exists = selectedItem.type === "task"
+          ? Boolean(homeTasksById[selectedItem.id])
+          : Boolean(subtasksById[selectedItem.id]);
+        if (!exists) selectedItem = null;
       }
 
       const list = document.getElementById("taskList");
@@ -590,6 +726,7 @@
       }
       const data = await res.json();
       cachedTasks = data.tasks;
+      indexSubtasks(cachedTasks);
 
       const byDate = {};
       cachedTasks.forEach((t) => {
@@ -615,7 +752,7 @@
         cell.innerHTML = `<div>${d.getDate()}</div><div class="dot-row">${dots}</div>`;
         cell.onclick = () => {
           selectedDateStr = iso;
-          selectedTaskId = null;
+          selectedItem = null;
           renderDayPanel();
           loadCalendar();
         };

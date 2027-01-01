@@ -105,9 +105,17 @@ def init_db():
             CREATE TABLE IF NOT EXISTS subtasks (
                 id SERIAL PRIMARY KEY,
                 task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+                parent_id INTEGER REFERENCES subtasks(id) ON DELETE CASCADE,
                 title TEXT NOT NULL,
-                done BOOLEAN NOT NULL DEFAULT FALSE
+                done BOOLEAN NOT NULL DEFAULT FALSE,
+                position INTEGER NOT NULL DEFAULT 0
             );
+            """
+        )
+        cur.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_subtasks_task_parent
+            ON subtasks (task_id, parent_id, position, id);
             """
         )
         cur.execute(
@@ -214,28 +222,83 @@ def attach_subtasks(cur, tasks):
     task_ids = [t["id"] for t in tasks]
     cur.execute(
         """
-        SELECT id, task_id, title, done
+        SELECT id, task_id, parent_id, title, done, position
         FROM subtasks
         WHERE task_id = ANY(%s)
-        ORDER BY id ASC
+        ORDER BY position ASC, id ASC
         """,
         (task_ids,),
     )
-    subs_by_task = {tid: [] for tid in task_ids}
-    for row in cur.fetchall():
-        subs_by_task[row["task_id"]].append(row)
+    rows = cur.fetchall()
+    nodes_by_id = {}
+    for row in rows:
+        row["subtasks"] = []
+        nodes_by_id[row["id"]] = row
+
+    roots_by_task = {tid: [] for tid in task_ids}
+    for row in rows:
+        pid = row.get("parent_id")
+        if pid is not None and pid in nodes_by_id:
+            nodes_by_id[pid]["subtasks"].append(row)
+        else:
+            roots_by_task[row["task_id"]].append(row)
+
     for t in tasks:
-        t["subtasks"] = subs_by_task.get(t["id"], [])
+        t["subtasks"] = roots_by_task.get(t["id"], [])
     return tasks
 
 
-def sync_parent_done(cur, task_id):
+def set_descendants_done(cur, root_subtask_id, done):
+    cur.execute(
+        """
+        WITH RECURSIVE tree AS (
+            SELECT id FROM subtasks WHERE parent_id = %s
+            UNION ALL
+            SELECT s.id FROM subtasks s
+            JOIN tree tr ON s.parent_id = tr.id
+        )
+        UPDATE subtasks
+        SET done = %s
+        WHERE id IN (SELECT id FROM tree)
+        """,
+        (root_subtask_id, done),
+    )
+
+
+def sync_parent_done(cur, task_id, start_parent_id=None):
+    # Walk up any ancestor subtasks first
+    visited = set()
+    pid = start_parent_id
+    while pid is not None and pid not in visited:
+        visited.add(pid)
+        cur.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE done) AS completed
+            FROM subtasks
+            WHERE parent_id = %s
+            """,
+            (pid,),
+        )
+        stats = cur.fetchone()
+        total = stats[0] if stats else 0
+        completed = stats[1] if stats else 0
+        if total > 0:
+            cur.execute(
+                "UPDATE subtasks SET done = %s WHERE id = %s",
+                (completed == total, pid),
+            )
+        cur.execute("SELECT parent_id FROM subtasks WHERE id = %s", (pid,))
+        parent_row = cur.fetchone()
+        pid = parent_row[0] if parent_row else None
+
+    # Then sync the top-level task from its direct subtasks
     cur.execute(
         """
         SELECT COUNT(*) AS total,
                COUNT(*) FILTER (WHERE done) AS completed
         FROM subtasks
-        WHERE task_id = %s
+        WHERE task_id = %s AND parent_id IS NULL
         """,
         (task_id,),
     )
@@ -650,25 +713,105 @@ def delete_task():
 def add_subtask():
     data = request.get_json() or {}
     task_id = data.get("task_id")
+    parent_id = data.get("parent_id")
     title = (data.get("title") or "").strip()
-    if not task_id or not title:
-        return jsonify({"error": "task_id and title required"}), 400
+    if (not task_id and not parent_id) or not title:
+        return jsonify({"error": "task_id (or parent_id) and title required"}), 400
+
+    user_id = session["user_id"]
+    conn = get_db()
+    with conn.cursor() as cur:
+        if parent_id is not None:
+            cur.execute(
+                """
+                SELECT s.task_id
+                FROM subtasks s
+                JOIN tasks t ON s.task_id = t.id
+                WHERE s.id = %s AND t.user_id = %s
+                """,
+                (parent_id, user_id),
+            )
+            parent_row = cur.fetchone()
+            if not parent_row:
+                conn.close()
+                return jsonify({"error": "Parent subtask not found"}), 404
+            task_id = parent_row[0]
+        else:
+            cur.execute(
+                "SELECT 1 FROM tasks WHERE id = %s AND user_id = %s",
+                (task_id, user_id),
+            )
+            if not cur.fetchone():
+                conn.close()
+                return jsonify({"error": "Task not found"}), 404
+
+        cur.execute(
+            """
+            SELECT COALESCE(MAX(position), -1) + 1
+            FROM subtasks
+            WHERE task_id = %s AND parent_id IS NOT DISTINCT FROM %s
+            """,
+            (task_id, parent_id),
+        )
+        next_pos = cur.fetchone()[0]
+        cur.execute(
+            """
+            INSERT INTO subtasks (task_id, parent_id, title, done, position)
+            VALUES (%s, %s, %s, FALSE, %s)
+            """,
+            (task_id, parent_id, title, next_pos),
+        )
+        sync_parent_done(cur, task_id, start_parent_id=parent_id)
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/subtasks/edit", methods=["POST"])
+def edit_subtask():
+    data = request.get_json() or {}
+    sub_id = data.get("id")
+    title = (data.get("title") or "").strip()
+    if not sub_id or not title:
+        return jsonify({"error": "Missing subtask id or title"}), 400
 
     user_id = session["user_id"]
     conn = get_db()
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT 1 FROM tasks WHERE id = %s AND user_id = %s",
-            (task_id, user_id),
+            """
+            UPDATE subtasks s
+            SET title = %s
+            FROM tasks t
+            WHERE s.id = %s AND s.task_id = t.id AND t.user_id = %s
+            """,
+            (title, sub_id, user_id),
         )
-        if not cur.fetchone():
-            conn.close()
-            return jsonify({"error": "Task not found"}), 404
-        cur.execute(
-            "INSERT INTO subtasks (task_id, title, done) VALUES (%s, %s, FALSE)",
-            (task_id, title),
-        )
-        sync_parent_done(cur, task_id)
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/subtasks/reorder", methods=["POST"])
+def reorder_subtasks():
+    data = request.get_json() or {}
+    ordered_ids = data.get("ordered_ids") or []
+    if not ordered_ids:
+        return jsonify({"error": "Missing ordered_ids"}), 400
+
+    user_id = session["user_id"]
+    conn = get_db()
+    with conn.cursor() as cur:
+        for idx, sid in enumerate(ordered_ids):
+            cur.execute(
+                """
+                UPDATE subtasks s
+                SET position = %s
+                FROM tasks t
+                WHERE s.id = %s AND s.task_id = t.id AND t.user_id = %s
+                """,
+                (idx, sid, user_id),
+            )
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
@@ -690,13 +833,15 @@ def toggle_subtask():
             SET done = NOT s.done
             FROM tasks t
             WHERE s.id = %s AND s.task_id = t.id AND t.user_id = %s
-            RETURNING s.task_id
+            RETURNING s.task_id, s.parent_id, s.done
             """,
             (sub_id, user_id),
         )
         row = cur.fetchone()
         if row:
-            sync_parent_done(cur, row[0])
+            task_id, parent_id, new_done = row
+            set_descendants_done(cur, sub_id, new_done)
+            sync_parent_done(cur, task_id, start_parent_id=parent_id)
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
@@ -717,13 +862,13 @@ def delete_subtask():
             DELETE FROM subtasks s
             USING tasks t
             WHERE s.id = %s AND s.task_id = t.id AND t.user_id = %s
-            RETURNING s.task_id
+            RETURNING s.task_id, s.parent_id
             """,
             (sub_id, user_id),
         )
         row = cur.fetchone()
         if row:
-            sync_parent_done(cur, row[0])
+            sync_parent_done(cur, row[0], start_parent_id=row[1])
     conn.commit()
     conn.close()
     return jsonify({"ok": True})
